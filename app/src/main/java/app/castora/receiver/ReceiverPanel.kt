@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.paneTitle
@@ -33,6 +34,7 @@ import app.castora.receiver.design.*
 internal fun ReceiverPanel(
     page: HomePage, device: DeviceIdentity, network: NetworkLink, television: Boolean,
     dismiss: () -> Unit, openNetworkSettings: () -> Boolean, enabled: Boolean, toggle: () -> Unit,
+    airEnabled: Boolean, toggleAir: () -> Unit,
 ) {
     val guide = page == HomePage.Guide
     val initial = remember { FocusRequester() }
@@ -44,9 +46,15 @@ internal fun ReceiverPanel(
             .padding(horizontal = if (television) 38.dp else 16.dp, vertical = if (television) 22.dp else 12.dp),
             contentAlignment = Alignment.Center) {
             val short = maxHeight < 420.dp
+            val wideSettings = !guide && maxWidth >= 780.dp && !short && LocalDensity.current.fontScale <= 1.35f
             val reading = rememberScrollState()
             val shape = RoundedCornerShape(16.dp)
-            Column(Modifier.widthIn(max = if (television) 552.dp else 520.dp).fillMaxWidth()
+            val panelWidth = when {
+                wideSettings -> 812.dp
+                television -> 552.dp
+                else -> 520.dp
+            }
+            Column(Modifier.widthIn(max = panelWidth).fillMaxWidth()
                 .then(if (television) Modifier.remoteScroll(reading) else Modifier)
                 .background(Passage.panel, shape).border(1.dp, Passage.line, shape)
                 .padding(horizontal = if (television) 30.dp else 20.dp, vertical = if (short) 12.dp else 20.dp)) {
@@ -55,13 +63,15 @@ internal fun ReceiverPanel(
                         GuideContents(television)
                     } else {
                         PanelTitle(R.string.settings, R.drawable.passage_settings)
-                        PassageButton(stringResource(if (enabled) R.string.dlna_disable else R.string.dlna_enable),
-                            R.drawable.passage_link, toggle, Modifier.fillMaxWidth().padding(vertical=6.dp), television, trailing=false)
-                        Detail(R.string.device_name, device.deviceName ?: stringResource(R.string.device_unknown))
-                        Detail(R.string.device_model, device.deviceModel ?: stringResource(R.string.model_unknown))
-                        Detail(R.string.network_label, stringResource(network.label))
-                        Detail(R.string.android_version, Build.VERSION.RELEASE)
-                        Detail(R.string.app_version, BuildConfig.VERSION_NAME)
+                        if (wideSettings) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                                Column(Modifier.weight(1f)) { ReceiverSwitches(television, enabled, toggle, airEnabled, toggleAir) }
+                                Column(Modifier.weight(1f)) { DeviceDetails(device, network) }
+                            }
+                        } else {
+                            ReceiverSwitches(television, enabled, toggle, airEnabled, toggleAir)
+                            DeviceDetails(device, network)
+                        }
                         if (systemSettingsUnavailable) {
                             Text(stringResource(R.string.network_settings_unavailable), color = Passage.warning,
                                 style = Passage.small)
@@ -110,6 +120,29 @@ internal fun ReceiverPanel(
     } else {
         Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { surface() }
     }
+}
+
+@Composable
+private fun ReceiverSwitches(
+    television: Boolean, dlnaEnabled: Boolean, toggleDlna: () -> Unit,
+    airEnabled: Boolean, toggleAir: () -> Unit,
+) {
+    val button = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+    PassageButton(stringResource(if (dlnaEnabled) R.string.dlna_disable else R.string.dlna_enable),
+        R.drawable.passage_link, toggleDlna, button, television, trailing = false)
+    PassageButton(stringResource(if (airEnabled) R.string.air_disable else R.string.air_enable),
+        R.drawable.passage_link, toggleAir, button, television, trailing = false)
+    Text(stringResource(R.string.air_scope), Modifier.padding(top = 4.dp, bottom = 9.dp),
+        color = Passage.secondary, style = Passage.small)
+}
+
+@Composable
+private fun DeviceDetails(device: DeviceIdentity, network: NetworkLink) {
+    Detail(R.string.device_name, device.deviceName ?: stringResource(R.string.device_unknown))
+    Detail(R.string.device_model, device.deviceModel ?: stringResource(R.string.model_unknown))
+    Detail(R.string.network_label, stringResource(network.label))
+    Detail(R.string.android_version, Build.VERSION.RELEASE)
+    Detail(R.string.app_version, BuildConfig.VERSION_NAME)
 }
 
 @Composable

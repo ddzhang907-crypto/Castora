@@ -33,10 +33,11 @@ internal class MediaNetwork(private val local: Inet4Address, private val prefix:
         }
         return true
     }
-    fun client(network: Network): OkHttpClient = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY).socketFactory(network.socketFactory)
+    fun client(network: Network?): OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .apply { if (network != null) socketFactory(network.socketFactory) }
         .dns(object : okhttp3.Dns {
-            override fun lookup(hostname: String) = network.getAllByName(hostname).filter(::allowed)
+            override fun lookup(hostname: String) = (network?.getAllByName(hostname) ?: InetAddress.getAllByName(hostname)).filter(::allowed)
                 .ifEmpty { throw UnknownHostException("Media destination is unavailable") }
         })
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(9, TimeUnit.SECONDS)

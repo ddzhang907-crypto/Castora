@@ -2,6 +2,7 @@
 .gradle/
 build/
 .kotlin/
+__pycache__/
 
 # Local configuration file (sdk path, etc)
 local.properties

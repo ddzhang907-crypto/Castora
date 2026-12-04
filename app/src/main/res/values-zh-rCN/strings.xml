@@ -20,6 +20,7 @@
     <string name="network_unknown">网络状态未知</string>
     <string name="network_offline">网络已断开</string>
     <string name="network_wifi">无线网络已连接</string>
+    <string name="network_hotspot">本机热点</string>
     <string name="network_ethernet">有线网络已连接</string>
     <string name="network_cellular">移动网络</string>
     <string name="network_vpn">VPN 已连接</string>
@@ -28,12 +29,16 @@
     <string name="network_settings">网络设置</string>
     <string name="network_settings_unavailable">此设备无法打开系统网络设置。</string>
     <string name="guide_network_title">检查局域网</string>
-    <string name="guide_network_body">发送设备与此屏幕通常需要接入同一局域网。</string>
+    <string name="guide_network_body">将两台设备接入同一局域网，或让发送设备连接本机的 Wi-Fi 热点。</string>
     <string name="guide_source_title">确认发送方式</string>
     <string name="guide_source_body">投屏需要兼容的应用或系统功能，具体入口因设备而异。</string>
     <string name="guide_receiver_title">确认接收能力</string>
-    <string name="guide_receiver_body">在设置中开启 DLNA，然后从兼容的媒体应用选择本屏幕。可随时在本机结束投屏。</string>
-    <string name="ready_help">在同一局域网的 DLNA 应用中选择本屏幕。</string>
+    <string name="guide_receiver_body">在设置中开启 DLNA 或 AirPlay 视频链接接收，从兼容的媒体应用选择本屏幕。可随时在本机结束投屏。</string>
+    <string name="ready_help">在同一局域网的兼容媒体应用中选择本屏幕。</string>
+    <string name="hotspot_ready_help">将发送设备连入本机热点，然后在兼容的媒体应用中选择本屏幕。</string>
+    <string name="air_enable">开启 AirPlay 视频链接接收</string>
+    <string name="air_disable">关闭 AirPlay 视频链接接收</string>
+    <string name="air_scope">可从兼容应用接收视频链接。系统屏幕镜像尚不可用。</string>
     <string name="inactive_help">请连接可信的无线或有线局域网，在设置中开启接收。</string>
     <string name="dlna_enable">开启 DLNA 接收</string>
     <string name="dlna_disable">关闭 DLNA 接收</string>

@@ -7,7 +7,7 @@ android {
     defaultConfig {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
-        externalNativeBuild.cmake { arguments += "-DANDROID_STL=c++_static" }
+        externalNativeBuild.cmake { arguments += "-DANDROID_STL=c++_static"; targets += "castora_dlna_jni" }
     }
     externalNativeBuild.cmake {
         path = file("../native/CMakeLists.txt")

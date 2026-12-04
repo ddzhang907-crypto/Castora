@@ -1,4 +1,5 @@
 #pragma once
+#include "../media/backend.hpp"
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -38,23 +39,11 @@ int parse_http(const std::string &bytes, Http &request, bool datagram = false);
 std::string serialize(const Response &response);
 std::optional<std::string> search_target(const Http &request, const std::vector<std::string> &targets);
 
-enum class Action { Load, Play, Pause, Stop, Seek, Volume, Mute };
-struct Command {
-    Action action;
-    std::string uri, mime, title, artist;
-    int64_t value = 0;
-};
-enum class State { Empty, Stopped, Buffering, Playing, Paused, Error, Ended };
-struct Playback {
-    State state = State::Empty;
-    int64_t duration = -1, position = 0;
-    int volume = 100;
-    bool muted = false, seekable = false;
-};
-struct Backend {
-    std::function<int(const Command &)> command; // 0 or a UPnP action error
-    std::function<Playback()> playback;
-};
+using media::Action;
+using media::Backend;
+using media::Command;
+using media::Playback;
+using media::State;
 class Renderer {
   public:
     Renderer(std::string name, std::string uuid);

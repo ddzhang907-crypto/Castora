@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "app.castora.receiver"
     compileSdk = 37
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "app.castora.receiver"
@@ -35,6 +36,7 @@ android {
 dependencies {
     implementation(project(":cast-core"))
     implementation(project(":protocol-dlna"))
+    implementation(project(":protocol-airplay"))
     implementation(project(":cast-media"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)

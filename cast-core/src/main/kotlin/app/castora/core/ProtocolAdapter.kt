@@ -1,6 +1,10 @@
 package app.castora.core
 
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import java.io.IOException
 
 /** A listener owns discovery resources until cancellation. Returning ends this listener's admissions. */
 interface ProtocolAdapter {
@@ -11,9 +15,24 @@ interface ProtocolAdapter {
 interface ReceiverInput {
     /** Call only after the real listener is ready. Old listeners cannot admit after a restart. */
     fun ready()
+    fun interrupted()
 
     /** Only Accepted transfers ownership. Defer expensive setup until the session's run block. */
     fun admit(offer: SessionOffer, transport: ProtocolSession): Admission
+}
+
+/** Rebind only the failed network listener. Its own finally block closes its media lease first. */
+suspend fun ReceiverInput.recoverNetworkListener(bind: suspend () -> Unit) {
+    var retry = 1000L
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        try { bind(); return } catch (failure: IOException) {
+            currentCoroutineContext().ensureActive()
+            interrupted()
+            delay(retry)
+            retry = (retry * 2).coerceAtMost(15000)
+        }
+    }
 }
 
 /** key identifies one live protocol attempt. A sender address or name is not a session key. */

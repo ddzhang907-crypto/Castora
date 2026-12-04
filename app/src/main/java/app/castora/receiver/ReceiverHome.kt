@@ -34,7 +34,8 @@ import app.castora.receiver.design.*
 @Composable
 internal fun ReceiverHome(
     device: DeviceIdentity, reception: Reception, network: NetworkLink, television: Boolean, page: HomePage,
-    open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean, enabled: Boolean, toggle: () -> Unit,
+    open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean, airEnabled: Boolean, toggleAir: () -> Unit,
+    enabled: Boolean, toggle: () -> Unit,
 ) {
     val guide = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
@@ -155,7 +156,7 @@ internal fun ReceiverHome(
             }
         }
         if (page != HomePage.Home) {
-            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings, enabled, toggle)
+            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings, enabled, toggle, airEnabled, toggleAir)
         }
     }
 }
@@ -199,6 +200,7 @@ private fun Identity(
     if (showExplanation) {
         Spacer(Modifier.height(if (television) 15.dp else 14.dp))
         val message = when {
+            network == NetworkLink.Hotspot && reception == Reception.Ready -> R.string.hotspot_ready_help
             !offline && reception == Reception.Ready -> R.string.ready_help
             !offline && reception == Reception.Inactive -> R.string.inactive_help
             !offline && reception == Reception.Unavailable -> R.string.unavailable_explanation
@@ -214,7 +216,7 @@ private fun Identity(
 internal fun NetworkLine(network: NetworkLink, size: Float) {
     val icon = when (network) {
         NetworkLink.Offline -> R.drawable.passage_offline
-        NetworkLink.Wifi -> R.drawable.passage_wifi
+        NetworkLink.Wifi, NetworkLink.Hotspot -> R.drawable.passage_wifi
         NetworkLink.Ethernet -> R.drawable.passage_ethernet
         NetworkLink.Cellular -> R.drawable.passage_mobile
         NetworkLink.Vpn -> R.drawable.passage_vpn

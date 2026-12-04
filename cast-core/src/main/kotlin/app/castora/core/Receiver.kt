@@ -26,11 +26,11 @@ class Receiver(
         require(this.adapters.size == adapters.size) { "Only one listener per protocol is supported" }
     }
 
-    private inner class Run {
+    private inner class Run(val enabled: Set<CastProtocol>) {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + dispatcher)
         val stopped = CompletableDeferred<Unit>()
-        val protocols = adapters.keys.associateWith { ListenerState.Starting }.toMutableMap()
+        val protocols = adapters.keys.associateWith { if (it in enabled) ListenerState.Starting else ListenerState.Stopped }.toMutableMap()
         val listeners = mutableListOf<Job>()
         var stopping: Job? = null
         var unreleasedSlots = 0
@@ -50,11 +50,11 @@ class Receiver(
     }
 
     /** Starts one generation. Readiness is reported by individual listeners. */
-    fun start(): Boolean {
+    fun start(protocols: Set<CastProtocol> = adapters.keys): Boolean {
         val run = synchronized(lock) {
-            current?.let { return it.stopping == null }
-            if (adapters.isEmpty()) return false
-            val run = Run()
+            current?.let { return it.stopping == null && it.enabled == protocols }
+            if (protocols.isEmpty() || !adapters.keys.containsAll(protocols)) return false
+            val run = Run(protocols.toSet())
             current = run
             lastEnded = null
             run.job.invokeOnCompletion {
@@ -65,6 +65,7 @@ class Receiver(
                 run.stopped.complete(Unit)
             }
             for ((protocol, adapter) in adapters) {
+                if (protocol !in run.enabled) continue
                 val input = Input(run, protocol)
                 run.listeners += run.scope.launch(start = CoroutineStart.LAZY) {
                     if (synchronized(lock) { run.stopping != null }) return@launch
@@ -112,6 +113,12 @@ class Receiver(
     }
 
     private inner class Input(val run: Run, val protocol: CastProtocol) : ReceiverInput {
+        override fun interrupted() = synchronized(lock) {
+            if (current === run && run.stopping == null && run.protocols[protocol] == ListenerState.Listening) {
+                run.protocols[protocol] = ListenerState.Starting
+                publish()
+            }
+        }
         override fun ready() = synchronized(lock) {
             if (current === run && run.stopping == null && run.protocols[protocol] == ListenerState.Starting) {
                 run.protocols[protocol] = ListenerState.Listening

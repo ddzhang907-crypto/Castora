@@ -11,10 +11,15 @@ data class MediaClock(
 
 /** One lease per admitted URL transport. Media bytes and platform surfaces stay with the renderer. */
 interface UrlPlayback {
+    val activeId: SessionId?
     val clock: StateFlow<MediaClock>
     fun accepts(uri: String): Boolean
     suspend fun open(id: SessionId, media: UrlMedia): Boolean
     suspend fun control(id: SessionId, command: SessionCommand, positionMs: Long?): Boolean
-    suspend fun level(volume: Int?, muted: Boolean?)
+    suspend fun level(id: SessionId?, volume: Int?, muted: Boolean?): Boolean
     suspend fun close(id: SessionId)
 }
+
+/** Low-rate scalar clock shared by the native media control bridges. */
+fun MediaClock.nativeFields() = longArrayOf(phase.ordinal.toLong(), durationMs, positionMs, volume.toLong(),
+    if (muted) 1 else 0, if (seekable) 1 else 0)

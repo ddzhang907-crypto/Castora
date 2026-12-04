@@ -43,10 +43,17 @@ static int fixture(sockaddr_in local, int port) {
             request.append(buf, n);
         }
         bool known = false;
-        for (auto path : {"/clip.mp4", "/song.wav", "/photo.png", "/missing.mp4"})
+        for (auto path : {"/clip.mp4", "/song.wav", "/photo.png", "/missing.mp4", "/clip.m3u8", "/stream"})
             for (auto verb : {"GET ", "HEAD "})
                 if (request.rfind(std::string(verb) + path + " HTTP/1.", 0) == 0)
                     known = true;
+        for (auto verb : {"GET /part", "HEAD /part"}) {
+            const auto start = std::strlen(verb);
+            if (request.rfind(verb, 0) == 0 && request.size() > start + 12 &&
+                request.find_first_not_of("0123456789", start) == start + 3 &&
+                request.compare(start + 3, 11, ".ts HTTP/1.") == 0)
+                known = true;
+        }
         if (known && request.size() <= 8192) {
             auto host = local;
             inet_pton(AF_INET, "10.0.2.2", &host.sin_addr);

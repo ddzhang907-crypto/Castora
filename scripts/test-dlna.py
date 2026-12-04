@@ -2,14 +2,13 @@
 Supply clip.mp4 (seekable, >8 s), song.wav (>8 s), photo.png and the matching ABI's compiled native/tests/android_peer.cpp.
 """
 import argparse
+import asyncio
 import base64
-import http.server
+from datetime import timedelta
 import ipaddress
 import re
-import socket
 import subprocess
 import threading
-import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,48 +18,7 @@ from xml.sax.saxutils import escape
 PKG = "app.castora.receiver.debug"
 AV = "urn:schemas-upnp-org:service:AVTransport:1"
 
-def until(check, seconds=22):
-    deadline = time.monotonic()+seconds
-    while time.monotonic()<deadline:
-        result = check()
-        if result: return result
-        time.sleep(.18)
-    raise AssertionError("Timed out waiting for " + getattr(check, "__name__", "state"))
-
-def server(folder):
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args): pass
-        def do_HEAD(self): self.serve(False)
-        def do_GET(self): self.serve(True)
-        def serve(self, send):
-            formats = {"/clip.mp4":"video/mp4","/song.wav":"audio/wav","/photo.png":"image/png"}
-            route = urlsplit(self.path).path
-            if route not in formats: self.send_error(404); return
-            path = folder/route[1:]
-            total = path.stat().st_size
-            begin,end=0,total-1
-            match = re.fullmatch(r"bytes=(\d+)-(\d*)",self.headers.get("Range",""))
-            if match:
-                begin=int(match[1]); end=min(end,int(match[2])) if match[2] else end
-                if begin>end: self.send_error(416); return
-            self.send_response(206 if match else 200)
-            self.send_header("Content-Type",formats[route]); self.send_header("Accept-Ranges","bytes")
-            self.send_header("Content-Length",str(end-begin+1))
-            if match: self.send_header("Content-Range",f"bytes {begin}-{end}/{total}")
-            self.end_headers()
-            self.server.requests.append((route,begin))
-            if send:
-                try:
-                    with path.open("rb") as media:
-                        media.seek(begin);remain=end-begin+1
-                        while remain:
-                            data=media.read(min(65536,remain))
-                            if not data: break
-                            self.wfile.write(data);remain-=len(data)
-                except (ConnectionError,OSError): pass
-    httpd=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
-    httpd.requests=[]
-    return httpd
+from media_fixture import server, until
 
 def run(args, httpd):
     out=args.output;out.mkdir(parents=True,exist_ok=True)
@@ -72,8 +30,13 @@ def run(args, httpd):
     hierarchy=remote+".xml"
     adb("push",str(args.peer),remote);shell("chmod","700",remote)
     def nodes():
-        shell("uiautomator","dump",hierarchy)
-        return [n for n in ET.fromstring(adb("exec-out","cat",hierarchy)).iter("node") if n.get("package")==PKG]
+        if hierarchy not in shell("uiautomator", "dump", hierarchy):
+            return []
+        try:
+            tree = ET.fromstring(adb("exec-out", "cat", hierarchy))
+        except ET.ParseError:
+            return []
+        return [n for n in tree.iter("node") if n.get("package") == PKG]
     def find(*names):
         return next((n.attrib for n in nodes() if n.get("text") in names),None)
     def tap(*names):
@@ -175,6 +138,38 @@ def run(args, httpd):
             load("photo.png","image/png","Repeat");play();until(lambda:state()=="PLAYING");action("Stop")
         until(lambda:find("Ready to receive","等待投屏"))
         print("PASS source failure, local end, five repeat sessions and return to ready",flush=True)
+        if args.sender_bridge:
+            # An independent desktop control point reaches the LAN-bound app through a loopback-only ADB tunnel.
+            from async_upnp_client.aiohttp import AiohttpRequester
+            from async_upnp_client.client_factory import UpnpFactory
+            from async_upnp_client.profiles.dlna import DmrDevice
+            binary=remote+".bridge";log=binary+".port";port=None;pid=None
+            try:
+                adb("push",str(args.sender_bridge),binary);shell("chmod","700",binary)
+                pid=shell(f"{binary} bridge {ip} {target.port} >{log} 2>&1 </dev/null & echo $!")
+                assert pid.isdigit()
+                guest=until(lambda:next((line for line in shell("cat",log).splitlines() if line.isdigit()),None))
+                port=int(adb("forward","tcp:0","tcp:"+guest))
+                async def independent():
+                    factory=UpnpFactory(AiohttpRequester())
+                    device=await factory.async_create_device(f"http://127.0.0.1:{port}/device.xml")
+                    dmr=DmrDevice(device,None)
+                    url=f"http://{alias or '10.0.2.2'}:{httpd.server_port}/clip.mp4"
+                    await dmr.async_set_transport_uri(url,"Dusk Passage",meta_data="")
+                    await dmr.async_play()
+                    try:
+                        until(lambda:state()=="PLAYING" and action("GetPositionInfo").findtext(".//RelTime")!="0:00:00")
+                        await dmr.async_pause();until(lambda:state()=="PAUSED_PLAYBACK")
+                        await dmr.async_seek_rel_time(timedelta(seconds=7))
+                        until(lambda:action("GetPositionInfo").findtext(".//RelTime")=="0:00:07")
+                        capture("independent-dmr-paused")
+                    finally:await dmr.async_stop()
+                asyncio.run(independent())
+                print("PASS independent async-upnp-client DMR description, playback, pause, seven-second seek and stop",flush=True)
+            finally:
+                if port:adb("forward","--remove","tcp:"+str(port))
+                if pid and shell("readlink","/proc/"+pid+"/exe")==binary:shell("kill",pid)
+                shell("rm","-f",binary,log)
     finally:
         try:
             if not original and enabled():
@@ -187,6 +182,7 @@ def run(args, httpd):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sender-bridge",type=Path,help="Run the optional async-upnp-client DMR control point using the Android LAN bridge")
     parser.add_argument("--fixture-alias", type=lambda s:str(ipaddress.IPv4Address(s)),
                         help="An unused address on an isolated emulator LAN for its temporary HTTP media fixture")
     for name in ("serial","media","peer","output"):

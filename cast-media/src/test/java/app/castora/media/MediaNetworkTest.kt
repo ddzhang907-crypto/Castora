@@ -2,6 +2,7 @@ package app.castora.media
 
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.UnknownHostException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,5 +18,13 @@ class MediaNetworkTest {
             assertFalse(ip,policy.allowed(InetAddress.getByName(ip)))
         for (url in listOf("file:///a","http://user:password@example.org/a","http://127.0.0.1/a","http://192.168.2.8:22/a"))
             assertFalse(url,policy.valid(url))
+    }
+
+    @Test fun hotspotWithoutANetworkHandleFiltersSystemDnsResults() {
+        val dns = policy.client(null).dns
+        assertEquals(listOf(InetAddress.getByName("192.168.2.8")), dns.lookup("192.168.2.8"))
+        for (host in listOf("127.0.0.1", "192.168.2.24", "192.168.3.8")) {
+            assertThrows(UnknownHostException::class.java) { dns.lookup(host) }
+        }
     }
 }

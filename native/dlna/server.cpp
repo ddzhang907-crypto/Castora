@@ -1,3 +1,4 @@
+#include "../net/socket.hpp"
 #include "protocol.hpp"
 #include <algorithm>
 #include <array>
@@ -7,101 +8,11 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using Socket = SOCKET;
-using Length = int;
-static constexpr Socket invalid = INVALID_SOCKET;
-static void close_fd(Socket s) { closesocket(s); }
-static bool again() {
-    auto e = WSAGetLastError();
-    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
-}
-static bool nonblock(Socket s) {
-    u_long v = 1;
-    return ioctlsocket(s, FIONBIO, &v) == 0;
-}
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <unistd.h>
-using Socket = int;
-using Length = socklen_t;
-static constexpr Socket invalid = -1;
-static void close_fd(Socket s) { close(s); }
-static bool again() {
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EINTR;
-}
-static bool nonblock(Socket s) { return fcntl(s, F_SETFL, O_NONBLOCK) == 0; }
-#endif
 namespace castora::dlna {
+using namespace castora::net;
 namespace {
 using namespace std::chrono_literals;
 const char *group = "239.255.255.250";
-constexpr int send_flags =
-#ifdef MSG_NOSIGNAL
-    MSG_NOSIGNAL;
-#else
-    0;
-#endif
-struct NetworkRuntime {
-    NetworkRuntime() {
-#ifdef _WIN32
-        WSADATA w{};
-        if (WSAStartup(MAKEWORD(2, 2), &w))
-            throw std::runtime_error("Winsock unavailable");
-#endif
-    }
-    ~NetworkRuntime() {
-#ifdef _WIN32
-        WSACleanup();
-#endif
-    }
-};
-struct Fd {
-    Socket s = invalid;
-    explicit Fd(Socket value = invalid) : s(value) {}
-    ~Fd() {
-        if (s != invalid)
-            close_fd(s);
-    }
-    Fd(Fd &&other) noexcept : s(other.s) { other.s = invalid; }
-    Fd &operator=(Fd &&other) noexcept {
-        std::swap(s, other.s);
-        return *this;
-    }
-    Fd(const Fd &) = delete;
-};
-sockaddr_in address(const std::string &ip, int port) {
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(static_cast<uint16_t>(port));
-    if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) != 1)
-        throw std::invalid_argument("IPv4 address required");
-    return a;
-}
-std::string ipof(const sockaddr_in &a) {
-    char buf[INET_ADDRSTRLEN]{};
-    return inet_ntop(AF_INET, &a.sin_addr, buf, sizeof(buf)) ? buf : "";
-}
-void require(bool ok, const char *msg) {
-    if (!ok)
-        throw std::runtime_error(msg);
-}
-bool selectable(Socket s) {
-#ifdef _WIN32
-    return s != invalid;
-#else
-    return s >= 0 && s < FD_SETSIZE;
-#endif
-}
-template <class T> int option(Socket s, int level, int key, const T &val) {
-    return setsockopt(s, level, key, reinterpret_cast<const char *>(&val), sizeof(val));
-}
 std::string header(const Http &r, const std::string &h) {
     auto i = r.headers.find(h);
     return i == r.headers.end() ? "" : i->second;

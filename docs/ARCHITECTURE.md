@@ -23,7 +23,7 @@
 | DLNA 媒体播放 | AndroidX Media3 / ExoPlayer 优先；图片采用独立适用渲染路径 |
 | 实时镜像 | 评估 MediaCodec + Surface；音频按实际格式选用适用解码及 AudioTrack 等输出 |
 | 设置 | DataStore；无实际结构化数据需求不引入数据库 |
-| 网络 | 原生协议核心使用公开套接字接口，Android 提供当前局域网接口、权限及组播锁；媒体 URL 请求显式绑定该 Android Network |
+| 网络 | 原生协议核心使用公开套接字接口。Android 提供接收端的局域网地址、前缀、权限及组播锁。普通 Wi-Fi 和以太网的媒体请求绑定对应的 Android Network。 |
 | 测试 | JUnit 单测、Android Instrumented Tests、Compose UI 测试/UI Automator 等按任务选择 |
 | 系统 | minSdk 24；compileSdk/targetSdk 按正式分发要求及兼容验证选取，不硬编码当前最新版本 |
 
@@ -88,7 +88,11 @@ Castora/
 
 T005 的 `native/` 可用 CMake 在 Linux、Windows 和 Android 构建。DLNA 的单个网络循环负责 SSDP、HTTP、SOAP 和 GENA，输入大小、并存连接、订阅数量及等待时间有界。XML 使用固定版本 TinyXML-2；协议与监听代码独立实现。Android 适配器独占 Native 句柄，在同一协程中轮询，取消后先退出轮询再销毁。JNI 只在调用栈内借用引用，跨界传递控制字段和低频播放时钟。[公开 AVTransport 规范](https://upnp.org/specs/av/UPnP-av-AVTransport-v1-Service.pdf)
 
+本机开启 Wi-Fi 热点时，优先在热点下游接口的 IPv4 地址上接收。首页和两个协议共用同一次网络选择。热点通常没有 Android Network 句柄，媒体连接按系统路由到热点客户端或上游，仍执行相同的目标地址与重定向检查。Android 16 起读取系统报告的热点接口，旧版本在前台复查未被系统网络占用且具有局域网地址的无线接口。
+
 一个 DLNA renderer 提供一个 AVTransport 实例 0。首次设置有效媒体后申请业务会话，重复 URI 保留进度，同一控制端换片替换会话；占用期间拒绝其他来源改写。来源地址用于同一局域网上的基本隔离。远端 Stop 释放媒体并短时保留 URI 供重播，本机结束清除所有权。Android 媒体层使用 Media3 和绑定网络的 OkHttp，按实际播放器回调反馈时钟，图片独立限量解码。Surface 重建只重绑输出。接收由用户在前台显式启用，网络或权限变化触发收尾及重绑定。Linux、鸿蒙适配须接入各自的网络选择和媒体后端。
+
+T006 的 `:protocol-airplay` 使用独立编写的 C++ DNS-SD、mDNS 和 HTTP/RTSP 连接处理。广播的 `_airplay._tcp` 和握手信息仅声明视频 URL 与 HLS。设置中独立启用，既有 DLNA 设置不会开启此服务。公开的视频链接流程支持二进制 plist 和文本选片、PTTH 状态事件、播放速率和进度控制。两个适配器从已选网络接收配置，通过 `UrlSessions` 竞争同一实际播放名额，读取各自会话的时钟。编译、设备发现和 URL 播放均使用 Castora 源码。系统镜像与独立音频流仍需确认适用的认证接口和商用分发条件，并用 Apple 发送设备实测。[DNS-SD](https://www.rfc-editor.org/rfc/rfc6763) · [公开互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html) · [Apple MFi 涵盖的技术](https://mfi.apple.com/en/how-it-works)
 
 协议适配器负责发现/广播、连接协商、协议状态、媒体输入及协议控制反馈；core 只理解通用会话意图与必要能力，不解析 SSDP、SOAP、RTSP 等报文。保留协议专有语义及能力差异；状态与错误映射应可追溯，不虚构统一能力。
 

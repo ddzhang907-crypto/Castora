@@ -5,14 +5,14 @@ import sys
 import zipfile
 
 def verify(apk):
-    abis = set()
+    abis = {"libcastora_dlna_jni.so":set(), "libcastora_airplay_jni.so":set()}
     with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
         for entry in archive.infolist():
             if not entry.filename.startswith("lib/") or not entry.filename.endswith(".so"):
                 continue
             _, abi, name = entry.filename.split("/")
-            if name == "libcastora_dlna_jni.so":
-                abis.add(abi)
+            if name in abis:
+                abis[name].add(abi)
             if entry.compress_type == zipfile.ZIP_STORED:
                 raw.seek(entry.header_offset + 26)
                 name_size, extra_size = struct.unpack("<HH", raw.read(4))
@@ -30,7 +30,8 @@ def verify(apk):
                     loads.append(struct.unpack_from("<Q" if is64 else "<I",data,header+(48 if is64 else 28))[0])
             assert loads and min(loads) >= 16384, f"Unaligned ELF {entry.filename}: {loads}"
             print(f"{abi}/{name} LOAD alignment {min(loads)}")
-    assert abis == {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}, f"Missing receiver ABI: {abis}"
+    for name,found in abis.items():
+        assert found == {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}, f"Missing ABI for {name}: {found}"
 
 if __name__ == "__main__":
     verify(Path(sys.argv[1]))

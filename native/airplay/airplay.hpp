@@ -1,0 +1,75 @@
+#pragma once
+#include "../media/backend.hpp"
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace castora::airplay {
+using Bytes = std::vector<uint8_t>;
+using Time = std::chrono::steady_clock;
+struct Identity {
+    std::string name, host, device_id;
+    std::array<uint8_t, 4> address;
+    uint16_t port;
+};
+Identity identity(std::string name, const std::string &uuid, const std::string &ip, int port);
+std::string info_plist(const Identity &);
+enum class DnsRoute { Ignore, Unicast, Multicast, Conflict };
+struct DnsReply {
+    DnsRoute route = DnsRoute::Ignore;
+    Bytes packet;
+};
+DnsReply answer(const Bytes &, const Identity &, bool legacy);
+Bytes announcement(const Identity &, uint32_t ttl);
+Bytes probe(const Identity &);
+struct Request {
+    std::string method, path, version, body;
+    std::map<std::string, std::string> headers;
+    std::string header(const std::string &key) const;
+};
+// Returns 0 for incomplete, 200 for one complete message, otherwise the HTTP status to return.
+int read_request(const std::string &, Request &, size_t &consumed);
+struct Selection {
+    std::string url;
+    double start = 0;
+    std::string session;
+};
+std::optional<Selection> selection(const Request &);
+struct Reply {
+    int code = 200;
+    std::string body, type;
+    bool reverse = false;
+};
+class Control {
+  public:
+    explicit Control(Identity id) : identity_(std::move(id)) {}
+    void renamed(const Identity &id) { identity_ = id; }
+    Reply serve(const Request &, const std::string &peer, media::Backend &);
+    void tick(media::Backend &);
+    std::string event(const std::string &owner) const;
+    static std::string client(const Request &, const std::string &peer);
+
+  private:
+    Identity identity_;
+    std::string owner_, uri_, previous_;
+    double initial_ = 0;
+    media::Playback snapshot_;
+};
+class Server {
+  public:
+    Server(const std::string &ip, int prefix, std::string name, const std::string &uuid);
+    ~Server();
+    int port() const;
+    bool ready() const;
+    void pump(media::Backend &, int timeout);
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace castora::airplay

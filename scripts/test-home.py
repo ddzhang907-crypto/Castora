@@ -16,6 +16,9 @@ LABELS = {
     "step": ("Check receiver support", "确认接收能力"),
     "version": ("Castora version", "映界版本"),
     "system": ("Network settings", "网络设置"),
+    "dlna": ("Enable DLNA receiving", "Turn off DLNA receiving", "开启 DLNA 接收", "关闭 DLNA 接收"),
+    "airplay": ("Enable AirPlay video links", "Turn off AirPlay video links", "开启 AirPlay 视频链接接收", "关闭 AirPlay 视频链接接收"),
+    "ready": ("Ready to receive", "等待投屏"),
     "unavailable": ("Not accepting sessions", "暂不接受投屏"),
     "offline": ("Network offline", "网络已断开"),
 }
@@ -70,6 +73,23 @@ def run(serial, output):
             left, top, right, bottom = map(int, re.findall(r"\d+", action.get("bounds")))
             shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
+    def has_label(tree, key):
+        return any(n.get("package") == PACKAGE and n.get("text") in LABELS[key] for n in tree.iter("node"))
+
+    def reach_version(tree):
+        for _ in range(5):
+            if has_label(tree, "version"):
+                return
+            if tv:
+                shell("input", "keyevent", "KEYCODE_DPAD_DOWN")
+            else:
+                body = next(n for n in tree.iter("node") if n.get("scrollable") == "true")
+                left, top, right, bottom = map(int, re.findall(r"\d+", body.get("bounds")))
+                x, margin = (left + right) // 2, (bottom - top) // 6
+                shell("input", "swipe", str(x), str(bottom - margin), str(x), str(top + margin), "350")
+            tree = snapshot("system")
+        assert has_label(tree, "version"), "Device version unreachable in settings"
+
     tv = "feature:android.software.leanback" in shell("pm", "list", "features").splitlines()
     category = "android.intent.category." + ("LEANBACK_LAUNCHER" if tv else "LAUNCHER")
     try:
@@ -81,7 +101,7 @@ def run(serial, output):
         assert "Status: ok" in launch, launch
         home = snapshot("settings")
         text = {n.get("text") for n in home.iter("node")}
-        assert text.intersection(LABELS["unavailable"] + LABELS["offline"]), "No truthful home state"
+        assert text.intersection(LABELS["unavailable"] + LABELS["offline"] + LABELS["ready"]), "No truthful home state"
         if not tv:
             # Enter touch mode at the non-interactive brand. KEYCODE_WAKEUP may leave keyboard focus visible.
             brand = next(n for n in home.iter("node") if "Castora" in n.get("content-desc", ""))
@@ -102,11 +122,21 @@ def run(serial, output):
             home = snapshot("settings")
             capture("settings-focus")
         activate("settings", home)
-        settings = snapshot("version")
+        settings = snapshot("system")
         button(settings, "system")
         capture("settings")
+        button(settings, "dlna")
+        button(settings, "airplay")
         if tv:
             assert button(settings, "back").get("focused") == "true", "Missing dialog focus"
+            for key in ("airplay", "dlna"):
+                for _ in range(4):
+                    if button(settings, key).get("focused") == "true":
+                        break
+                    shell("input", "keyevent", "KEYCODE_DPAD_UP")
+                    settings = snapshot(key)
+                assert button(settings, key).get("focused") == "true", f"Unreachable {key} toggle"
+        reach_version(settings)
         shell("input", "keyevent", "KEYCODE_BACK")
         home = snapshot("settings")
         if tv:

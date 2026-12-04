@@ -26,6 +26,10 @@ GitHub Actions 调用同一脚本，不重复维护验证命令。仅 PR、main 
 
 ## 3. UI/设备验证
 
+手机作为热点接收端时，电脑连入该热点，在已开启两种接收的真机上保持 Castora 前台。使用安装了 `async-upnp-client` 的测试环境运行 `python scripts/test-hotspot.py --local <电脑的热点网段地址> --receiver <手机热点网关> --media <测试素材目录>`。电脑发起 SSDP 和 mDNS 组播，向手机投送目录中的 MP4 和 HLS 素材并验证暂停、定位、继续及结束。可加 `--screenshot-serial <设备序列号>` 保存真机截图。
+
+AirPlay 视频链接使用相同的媒体目录。为模拟器 ABI 编译 `native/tests/android_airplay_peer.cpp`，运行 `python scripts/test-airplay.py --serial emulator-5554 --peer build/harness/airplay-peer --media build/harness/fixtures --output build/harness/airplay`。目录中有 `clip.m3u8` 和 `partNNN.ts` 时，同时检查带扩展名与无扩展名的 HLS 地址及实际分片读取。可在独立 Python 环境安装 pyatv 并追加 `--pyatv`，验证独立发送软件。传入 DLNA 测试程序 `--media-peer build/harness/android-peer --coexist` 可验证两个协议的占用隔离。专用 Wi-Fi 模拟器可加 `--cycle-wifi` 验证断网恢复，旧版虚拟 Wi-Fi 与宿主映射位于不同子网时可用 `--fixture-alias` 临时配置媒体地址。首次安装的 API 37 及以上专用模拟器可加 `--check-permission`，验证系统局域网权限拒绝和允许后的接收状态。Apple 原生发送端实测单独记录。
+
 DLNA 的设备验证需要专用模拟器及局域网媒体源。用 NDK 的目标 ABI 编译器编译 `native/tests/android_peer.cpp`（例如 `x86_64-linux-android24-clang++ -std=c++17 -static-libstdc++ native/tests/android_peer.cpp -o build/harness/android-peer`）。准备两段可定位且长于八秒的自有媒体 `clip.mp4`、`song.wav` 和一张 `photo.png`。运行 `python scripts/test-dlna.py --serial emulator-5554 --peer build/harness/android-peer --media build/harness/fixtures --output build/harness/dlna`。控制端通过组播发现应用、发送 SOAP、读取实际媒体时钟并截屏。在同一 Wi-Fi 的手机媒体应用和实体电视上另行验证机型兼容性。Android 17 及以上需要允许本地网络权限。
 
 ```powershell

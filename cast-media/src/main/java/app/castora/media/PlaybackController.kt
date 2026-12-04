@@ -48,9 +48,10 @@ class PlaybackController(context: Context) {
     private var volume = 100
     private var muted = false
 
-    fun bind(network: Network, local: Inet4Address, prefix: Int): UrlPlayback {
+    fun bind(network: Network?, local: Inet4Address, prefix: Int): UrlPlayback {
         val policy = MediaNetwork(local, prefix)
         return object : UrlPlayback {
+            override val activeId get() = current.value?.id
             override val clock = this@PlaybackController.clock
             override fun accepts(uri: String) = policy.valid(uri)
             override suspend fun open(id: SessionId, media: UrlMedia) = withContext(Dispatchers.Main.immediate) {
@@ -72,11 +73,13 @@ class PlaybackController(context: Context) {
             }
             override suspend fun control(id: SessionId, command: SessionCommand, positionMs: Long?) =
                 withContext(Dispatchers.Main.immediate) { perform(id, command, positionMs) }
-            override suspend fun level(volume: Int?, muted: Boolean?) = withContext(Dispatchers.Main.immediate) {
+            override suspend fun level(id: SessionId?, volume: Int?, muted: Boolean?) = withContext(Dispatchers.Main.immediate) {
+                if (current.value?.id != id) return@withContext false
                 volume?.let { this@PlaybackController.volume = it.coerceIn(0,100) }
                 muted?.let { this@PlaybackController.muted = it }
                 exo?.volume = gain()
                 time.value = time.value.copy(volume = this@PlaybackController.volume, muted = this@PlaybackController.muted)
+                true
             }
             override suspend fun close(id: SessionId) = withContext(Dispatchers.Main.immediate) {
                 if (current.value?.id == id) release()
@@ -107,6 +110,7 @@ class PlaybackController(context: Context) {
                 MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled).filter { it.name != excluded }
             }
         val player = ExoPlayer.Builder(app, renderers).build()
+        var tryUnlabelledPlaylist = media.mime.isBlank()
         exo = player
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.volume = gain()
@@ -115,6 +119,12 @@ class PlaybackController(context: Context) {
             override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id) sample(player) }
             override fun onPlayerError(error: PlaybackException) {
                 if (current.value?.id != id) return
+                if (tryUnlabelledPlaylist && error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+                    tryUnlabelledPlaylist = false
+                    player.setMediaSource(HlsMediaSource.Factory(factory).createMediaSource(item))
+                    player.prepare()
+                    return
+                }
                 // A codec can accept configuration, then fail when it sees the first frames.
                 val decoder = (error.cause as? MediaCodecDecoderException)?.codecInfo?.name
                 if (decoder != null && failedDecoder.compareAndSet(null, decoder)) {

@@ -26,14 +26,16 @@ import app.castora.receiver.design.PassageTheme
 
 class MainActivity : ComponentActivity() {
     private val host get() = (application as CastoraApplication).receiving
+    private var requestAir = false
     private val requestLan = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        host.enable(allowed)
+        if (requestAir) host.enableAir(allowed) else host.enable(allowed)
         if (!allowed) android.widget.Toast.makeText(this, R.string.lan_denied, android.widget.Toast.LENGTH_LONG).show()
     }
     override fun onStart() { super.onStart(); host.enter() }
     override fun onStop() { host.leave(); super.onStop() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestAir = savedInstanceState?.getBoolean("airPermission") ?: false
         val bar = getColor(R.color.passage_background)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(bar), navigationBarStyle = SystemBarStyle.dark(bar))
         val tv = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK ==
@@ -42,13 +44,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val home = viewModel {
                 HomeViewModel(deviceIdentity(), host.receiver.state,
-                    observeNetwork(applicationContext), createSavedStateHandle())
+                    host.network, createSavedStateHandle())
             }
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { home.updateDevice(deviceIdentity()); host.refreshPermission() }
             val device by home.device.collectAsStateWithLifecycle()
             val receiver by home.receiver.collectAsStateWithLifecycle()
             val page by home.page.collectAsStateWithLifecycle()
             val enabled by host.enabled.collectAsStateWithLifecycle()
+            val airEnabled by host.airEnabled.collectAsStateWithLifecycle()
             val item by host.playback.presentation.collectAsStateWithLifecycle()
             DisposableEffect(item?.id) {
                 window.decorView.keepScreenOn = item != null
@@ -65,13 +68,22 @@ class MainActivity : ComponentActivity() {
                     { action, position -> scope.launch { host.receiver.control(playing.id,action,position) } },
                     { scope.launch { host.receiver.end(playing.id) } })
                 else ReceiverHome(device, receiver.reception, network, television, page, home::open, ::openNetworkSettings,
-                    enabled && host.hasPermission()) {
+                    airEnabled && host.hasPermission(), {
+                        if (airEnabled && host.hasPermission()) host.enableAir(false)
+                        else if (host.hasPermission()) host.enableAir(true)
+                        else { requestAir = true; requestLan.launch(LAN_PERMISSION) }
+                    }, enabled && host.hasPermission()) {
                     if (enabled && host.hasPermission()) host.enable(false)
                     else if (host.hasPermission()) host.enable(true)
-                    else requestLan.launch(LAN_PERMISSION)
+                    else { requestAir = false; requestLan.launch(LAN_PERMISSION) }
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("airPermission", requestAir)
+        super.onSaveInstanceState(outState)
     }
 
     private fun openNetworkSettings(): Boolean {

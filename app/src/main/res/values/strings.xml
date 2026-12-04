@@ -20,6 +20,7 @@
     <string name="network_unknown">Network unknown</string>
     <string name="network_offline">Network offline</string>
     <string name="network_wifi">Wi-Fi connected</string>
+    <string name="network_hotspot">Personal hotspot</string>
     <string name="network_ethernet">Ethernet connected</string>
     <string name="network_cellular">Mobile network</string>
     <string name="network_vpn">VPN connected</string>
@@ -28,12 +29,16 @@
     <string name="network_settings">Network settings</string>
     <string name="network_settings_unavailable">System settings could not be opened on this device.</string>
     <string name="guide_network_title">Check the network</string>
-    <string name="guide_network_body">The sending device and this screen typically need to be on the same local network.</string>
+    <string name="guide_network_body">Connect both devices to the same local network, or connect the sender to this device’s Wi-Fi hotspot.</string>
     <string name="guide_source_title">Check the sending device</string>
     <string name="guide_source_body">Casting requires a compatible app or a supported system feature. Available options vary by device.</string>
     <string name="guide_receiver_title">Check receiver support</string>
-    <string name="guide_receiver_body">Enable DLNA in Settings, then select this screen from a compatible media app. You can end the session on this screen.</string>
-    <string name="ready_help">Choose this screen in a DLNA-compatible app on the same network.</string>
+    <string name="guide_receiver_body">In Settings, enable DLNA or AirPlay video links. Select this screen from a compatible media app. You can end playback here.</string>
+    <string name="ready_help">Choose this screen in a compatible media app on the same network.</string>
+    <string name="hotspot_ready_help">Connect to this hotspot, then choose this screen in a compatible media app.</string>
+    <string name="air_enable">Enable AirPlay video links</string>
+    <string name="air_disable">Turn off AirPlay video links</string>
+    <string name="air_scope">Receives video links from compatible apps. System screen mirroring is unavailable.</string>
     <string name="inactive_help">Enable receiving in Settings on a trusted Wi-Fi or Ethernet network.</string>
     <string name="dlna_enable">Enable DLNA receiving</string>
     <string name="dlna_disable">Turn off DLNA receiving</string>
