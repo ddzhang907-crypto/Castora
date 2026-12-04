@@ -7,8 +7,11 @@ import android.net.Network
 import android.view.SurfaceView
 import androidx.media3.common.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import app.castora.core.*
 import kotlinx.coroutines.*
@@ -17,6 +20,7 @@ import okhttp3.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Inet4Address
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.max
@@ -96,7 +100,13 @@ class PlaybackController(context: Context) {
         val item = MediaItem.fromUri(media.uri)
         val source = if (media.mime.endsWith("mpegurl", true)) HlsMediaSource.Factory(factory).createMediaSource(item)
             else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
-        val player = ExoPlayer.Builder(app).build()
+        val failedDecoder = AtomicReference<String?>()
+        val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
+            .setMediaCodecSelector { mime, secure, tunneled ->
+                val excluded = failedDecoder.get()
+                MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled).filter { it.name != excluded }
+            }
+        val player = ExoPlayer.Builder(app, renderers).build()
         exo = player
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.volume = gain()
@@ -104,6 +114,13 @@ class PlaybackController(context: Context) {
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id) sample(player) }
             override fun onPlayerError(error: PlaybackException) {
+                if (current.value?.id != id) return
+                // A codec can accept configuration, then fail when it sees the first frames.
+                val decoder = (error.cause as? MediaCodecDecoderException)?.codecInfo?.name
+                if (decoder != null && failedDecoder.compareAndSet(null, decoder)) {
+                    player.prepare()
+                    return
+                }
                 val failure = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> MediaFailure.Network
