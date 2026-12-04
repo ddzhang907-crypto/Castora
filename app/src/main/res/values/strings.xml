@@ -1,6 +1,11 @@
 <resources>
     <string name="app_name">Castora</string>
     <string name="reception_unavailable">Receiver unavailable</string>
+    <string name="reception_ready">Ready to receive</string>
+    <string name="reception_inactive">Not accepting sessions</string>
+    <string name="reception_connecting">Session connecting</string>
+    <string name="reception_active">Session active</string>
+    <string name="offline_connect">Connect this device to a network in Settings.</string>
     <string name="unavailable_explanation">This version cannot receive DLNA or AirPlay content.</string>
     <string name="device_name">Device name</string>
     <string name="device_model">Device model</string>

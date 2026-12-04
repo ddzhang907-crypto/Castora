@@ -1,6 +1,11 @@
 <resources>
     <string name="app_name">映界 Castora</string>
     <string name="reception_unavailable">接收尚未启用</string>
+    <string name="reception_ready">等待投屏</string>
+    <string name="reception_inactive">暂不接受投屏</string>
+    <string name="reception_connecting">正在连接会话</string>
+    <string name="reception_active">会话已连接</string>
+    <string name="offline_connect">请在设置中将本机连接到网络。</string>
     <string name="unavailable_explanation">此版本尚不支持 DLNA 或 AirPlay 接收。</string>
     <string name="device_name">设备名称</string>
     <string name="device_model">设备型号</string>

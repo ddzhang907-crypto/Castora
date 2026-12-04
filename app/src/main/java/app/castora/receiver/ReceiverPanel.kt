@@ -26,12 +26,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import app.castora.core.ReceiverState
+import app.castora.core.DeviceIdentity
 import app.castora.receiver.design.*
 
 @Composable
 internal fun ReceiverPanel(
-    page: HomePage, receiver: ReceiverState, network: NetworkLink, television: Boolean,
+    page: HomePage, device: DeviceIdentity, network: NetworkLink, television: Boolean,
     dismiss: () -> Unit, openNetworkSettings: () -> Boolean,
 ) {
     val guide = page == HomePage.Guide
@@ -55,8 +55,8 @@ internal fun ReceiverPanel(
                         GuideContents(television)
                     } else {
                         PanelTitle(R.string.settings, R.drawable.passage_settings)
-                        Detail(R.string.device_name, receiver.deviceName ?: stringResource(R.string.device_unknown))
-                        Detail(R.string.device_model, receiver.deviceModel ?: stringResource(R.string.model_unknown))
+                        Detail(R.string.device_name, device.deviceName ?: stringResource(R.string.device_unknown))
+                        Detail(R.string.device_model, device.deviceModel ?: stringResource(R.string.model_unknown))
                         Detail(R.string.network_label, stringResource(network.label))
                         Detail(R.string.android_version, Build.VERSION.RELEASE)
                         Detail(R.string.app_version, BuildConfig.VERSION_NAME)

@@ -1,0 +1,56 @@
+package app.castora.core
+
+import kotlinx.coroutines.Deferred
+
+/** A listener owns discovery resources until cancellation. Returning ends this listener's admissions. */
+interface ProtocolAdapter {
+    val protocol: CastProtocol
+    suspend fun listen(input: ReceiverInput)
+}
+
+interface ReceiverInput {
+    /** Call only after the real listener is ready. Old listeners cannot admit after a restart. */
+    fun ready()
+
+    /** Only Accepted transfers ownership. Defer expensive setup until the session's run block. */
+    fun admit(offer: SessionOffer, transport: ProtocolSession): Admission
+}
+
+/** key identifies one live protocol attempt. A sender address or name is not a session key. */
+data class SessionOffer(
+    val key: String,
+    val content: ContentKind,
+    val hasAudio: Boolean,
+    val commands: Set<SessionCommand> = emptySet(),
+) {
+    init { require(key.isNotBlank()) }
+}
+
+sealed interface Admission {
+    class Accepted internal constructor(val id: SessionId, private val completion: Deferred<SessionEnd>) : Admission {
+        /** Delivers this session's result even if several sessions finish between state snapshots. */
+        suspend fun awaitEnd(): SessionEnd = completion.await()
+    }
+    enum class Denied : Admission { NotListening, Duplicate, AtCapacity }
+}
+
+interface ProtocolSession {
+    /** Own child work here. Normal return means the peer ended; an exception means transport failure. */
+    suspend fun run(events: SessionEvents)
+
+    /** Called serially per session. True acknowledges dispatch; playback changes require a peer event. */
+    suspend fun control(command: SessionCommand): Boolean
+
+    /** Called once for every admission, including cancellation before run. Must cooperate with cancellation. */
+    suspend fun close()
+}
+
+fun interface SessionEvents {
+    /** Use a positive, increasing sequence assigned at the source, before asynchronous delivery. */
+    fun report(sequence: Long, event: SessionEvent): Boolean
+}
+
+sealed interface SessionEvent {
+    data object Connected : SessionEvent
+    data class Playback(val state: PlaybackState) : SessionEvent
+}

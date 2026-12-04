@@ -27,13 +27,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.castora.core.ReceiverState
+import app.castora.core.DeviceIdentity
 import app.castora.core.Reception
 import app.castora.receiver.design.*
 
 @Composable
 internal fun ReceiverHome(
-    receiver: ReceiverState, network: NetworkLink, television: Boolean, page: HomePage,
+    device: DeviceIdentity, reception: Reception, network: NetworkLink, television: Boolean, page: HomePage,
     open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean,
 ) {
     val guide = remember { FocusRequester() }
@@ -53,7 +53,7 @@ internal fun ReceiverHome(
         val behindPanel = television && page != HomePage.Home
         BoxWithConstraints(Modifier.fillMaxSize().background(Passage.background).safeDrawingPadding()
             .then(if (behindPanel) Modifier.clearAndSetSemantics {} else Modifier)) {
-            val name = receiver.deviceName ?: stringResource(R.string.device_unknown)
+            val name = device.deviceName ?: stringResource(R.string.device_unknown)
             val wideTouch = !television && maxWidth >= 680.dp && maxWidth > maxHeight
             when {
                 television -> {
@@ -67,7 +67,7 @@ internal fun ReceiverHome(
                         BrandSignature(182.dp * ratio)
                         Box(Modifier.weight(1f).fillMaxWidth(.455f), contentAlignment = Alignment.CenterStart) {
                             Column(Modifier.verticalScroll(reading).padding(vertical = 8.dp)) {
-                                Identity(receiver.reception, name, network, television = true, scale = ratio)
+                                Identity(reception, name, network, television = true, scale = ratio)
                             }
                         }
                         HorizontalDivider(color = Passage.line)
@@ -100,7 +100,7 @@ internal fun ReceiverHome(
                                     PassageArtwork(Modifier.fillMaxWidth().height(cardHeight * .60f), closeCrop = true)
                                     Spacer(Modifier.weight(1f))
                                     Column(Modifier.padding(horizontal = if (spacious) 30.dp else 18.dp)) {
-                                        Identity(receiver.reception, name, network, compact = !spacious,
+                                        Identity(reception, name, network, compact = !spacious,
                                             showExplanation = false, scale = if (spacious) 1.22f else 1f)
                                     }
                                 }
@@ -122,7 +122,7 @@ internal fun ReceiverHome(
                                 PassageArtwork(Modifier.weight(1f).fillMaxWidth(), closeCrop = true)
                             }
                             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp)) {
-                                Identity(receiver.reception, name, network, compact = true)
+                                Identity(reception, name, network, compact = true)
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -146,7 +146,7 @@ internal fun ReceiverHome(
                             Spacer(Modifier.height(8.dp))
                             PassageArtwork(Modifier.fillMaxWidth().height(artHeight), closeCrop = true)
                             Spacer(Modifier.height(6.dp))
-                            Identity(receiver.reception, name, network, compact = compact)
+                            Identity(reception, name, network, compact = compact)
                         }
                         Spacer(Modifier.height(14.dp))
                         TouchActions(navigate)
@@ -155,7 +155,7 @@ internal fun ReceiverHome(
             }
         }
         if (page != HomePage.Home) {
-            ReceiverPanel(page, receiver, network, television, { open(HomePage.Home) }, openNetworkSettings)
+            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings)
         }
     }
 }
@@ -177,6 +177,10 @@ private fun Identity(
     val offline = network == NetworkLink.Offline
     val stateLabel = if (offline) R.string.network_offline else when (reception) {
         Reception.Unavailable -> R.string.reception_unavailable
+        Reception.Inactive -> R.string.reception_inactive
+        Reception.Ready -> R.string.reception_ready
+        Reception.Connecting -> R.string.reception_connecting
+        Reception.Active -> R.string.reception_active
     }
     val tint = if (offline) Passage.warning else Passage.accent
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,9 +196,14 @@ private fun Identity(
         Spacer(Modifier.height(if (television) 9.dp else 8.dp))
         NetworkLine(network, (if (television) 18f else 16f) * scale)
     }
-    if (showExplanation) {
+    if (showExplanation && (offline || reception == Reception.Unavailable)) {
         Spacer(Modifier.height(if (television) 15.dp else 14.dp))
-        Text(stringResource(if (offline) R.string.offline_explanation else R.string.unavailable_explanation),
+        val message = when {
+            !offline -> R.string.unavailable_explanation
+            reception == Reception.Unavailable -> R.string.offline_explanation
+            else -> R.string.offline_connect
+        }
+        Text(stringResource(message),
             color = Passage.secondary, style = Passage.text(if (television) 19f * scale else 17f, leading = 1.45f))
     }
 }

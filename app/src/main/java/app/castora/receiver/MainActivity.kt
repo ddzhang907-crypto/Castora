@@ -19,7 +19,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.castora.core.ReceiverState
+import app.castora.core.DeviceIdentity
 import app.castora.receiver.design.PassageTheme
 
 class MainActivity : ComponentActivity() {
@@ -32,25 +32,27 @@ class MainActivity : ComponentActivity() {
         if (tv) WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         setContent {
             val home = viewModel {
-                HomeViewModel(currentReceiver(), observeNetwork(applicationContext), createSavedStateHandle())
+                HomeViewModel(currentDevice(), (application as CastoraApplication).receiver.state,
+                    observeNetwork(applicationContext), createSavedStateHandle())
             }
-            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { home.updateDevice(currentReceiver()) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { home.updateDevice(currentDevice()) }
+            val device by home.device.collectAsStateWithLifecycle()
             val receiver by home.receiver.collectAsStateWithLifecycle()
             val page by home.page.collectAsStateWithLifecycle()
             val network by home.network.collectAsStateWithLifecycle(NetworkLink.Unknown)
             val television = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK ==
                 Configuration.UI_MODE_TYPE_TELEVISION
             PassageTheme {
-                ReceiverHome(receiver, network, television, page, home::open, ::openNetworkSettings)
+                ReceiverHome(device, receiver.reception, network, television, page, home::open, ::openNetworkSettings)
             }
         }
     }
 
-    private fun currentReceiver(): ReceiverState {
+    private fun currentDevice(): DeviceIdentity {
         val systemName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
             Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
         } else null
-        return ReceiverState.initial(Build.MANUFACTURER, Build.MODEL, systemName)
+        return DeviceIdentity.from(Build.MANUFACTURER, Build.MODEL, systemName)
     }
 
     private fun openNetworkSettings(): Boolean {

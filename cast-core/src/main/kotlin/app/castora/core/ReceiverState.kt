@@ -1,25 +1,49 @@
 package app.castora.core
 
-enum class Reception { Unavailable }
+import java.util.UUID
 
-data class ReceiverState(val deviceName: String?, val reception: Reception, val deviceModel: String? = deviceName) {
-    companion object {
-        // This build has no receiver implementation. Opening the app cannot enable reception.
-        fun initial(manufacturer: String?, model: String?, systemName: String? = null): ReceiverState {
-            val make = manufacturer.knownValue()
-            val product = model.knownValue()
-            val name = when {
-                make == null -> product
-                product == null -> make
-                product.equals(make, ignoreCase = true) ||
-                    product.startsWith("$make ", ignoreCase = true) -> product
-                else -> "$make $product"
-            }
-            return ReceiverState(systemName.knownValue() ?: name, Reception.Unavailable, name)
-        }
+enum class CastProtocol { Dlna, AirPlay }
+enum class ReceiverPhase { Stopped, Running, Stopping }
+enum class ListenerState { Stopped, Starting, Listening, Failed }
+enum class SessionPhase { Connecting, Active, Closing }
+enum class ContentKind { Video, Audio, Image, Mirroring }
+enum class PlaybackState { Buffering, Playing, Paused }
+enum class SessionCommand { Pause, Resume }
+enum class ControlResult { Accepted, Unsupported, Rejected, Busy, NotActive, NoSession, TimedOut, Failed }
+enum class EndReason { RemoteEnded, LocalEnded, ReceiverStopped, ConnectionTimedOut, TransportFailed }
+enum class ReleaseResult { Released, Failed, TimedOut }
 
-        private fun String?.knownValue() = this?.trim()?.takeIf {
-            it.isNotEmpty() && !it.equals("unknown", ignoreCase = true)
-        }
+@JvmInline value class SessionId internal constructor(val value: UUID)
+
+data class Session(
+    val id: SessionId,
+    val protocol: CastProtocol,
+    val content: ContentKind,
+    val hasAudio: Boolean,
+    val commands: Set<SessionCommand>,
+    val phase: SessionPhase = SessionPhase.Connecting,
+    val playback: PlaybackState? = null,
+)
+
+data class SessionEnd(val id: SessionId, val reason: EndReason, val release: ReleaseResult)
+
+enum class Reception { Unavailable, Inactive, Ready, Connecting, Active }
+
+@ConsistentCopyVisibility
+data class ReceiverState internal constructor(
+    val phase: ReceiverPhase = ReceiverPhase.Stopped,
+    val protocols: Map<CastProtocol, ListenerState> = emptyMap(),
+    val sessions: List<Session> = emptyList(),
+    val mainAudio: SessionId? = null,
+    val lastEnded: SessionEnd? = null,
+    val availableSlots: Int = 0,
+) {
+    val reception: Reception get() = when {
+        protocols.isEmpty() -> Reception.Unavailable
+        phase != ReceiverPhase.Running -> Reception.Inactive
+        sessions.any { it.phase == SessionPhase.Active } -> Reception.Active
+        sessions.any { it.phase == SessionPhase.Connecting } -> Reception.Connecting
+        availableSlots > 0 -> Reception.Ready
+        else -> Reception.Inactive
     }
 }
