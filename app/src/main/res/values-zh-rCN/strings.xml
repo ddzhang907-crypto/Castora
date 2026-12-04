@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">映界 Castora</string>
+    <string name="reception_unavailable">暂不支持接收投屏</string>
+    <string name="unavailable_explanation">当前版本的映界无法接收其他设备发送的内容。</string>
+    <string name="device_info">本机信息</string>
+    <string name="device_model">设备型号</string>
+    <string name="device_unknown">无法获取型号</string>
+    <string name="android_version">Android 版本</string>
+    <string name="app_version">应用版本</string>
+    <string name="back">返回</string>
+</resources>

@@ -1,6 +1,6 @@
 # Castora — 工程质量与验收（V1.0）
 
-> Step 06 最小可执行 Harness。AGENTS.md 定义授权边界，PRODUCT.md、DESIGN.md、ARCHITECTURE.md 定义产品和工程要求。本文件统一验证方式；不增加重复的开发管理流程。初始脚本须随首个真实工程任务验证。
+> AGENTS.md 定义授权边界，PRODUCT.md、DESIGN.md、ARCHITECTURE.md 定义产品和工程要求。本文件记录验证命令、证据和验收范围。
 
 ## 1. 每次任务的闭环
 
@@ -18,7 +18,7 @@
 .\scripts\verify.ps1
 ```
 
-需要 Gradle Wrapper、`:app` Android 模块、`:cast-core` Kotlin/JVM 模块、兼容 JDK 和 Android SDK。Step 07 选择可复现版本，提交 Wrapper（含 jar、properties）、依赖版本及分发包 SHA-256 校验配置，并确保本机与 CI 使用兼容的 JDK/SDK。CI 暂以 JDK 17 起步，若实际工具链要求不同，同步修改。
+本地与 CI 均使用 JDK 17。将 `JAVA_HOME` 指向 JDK，使用 `ANDROID_HOME` 或本地 `local.properties` 的 `sdk.dir` 指定 SDK。安装 `platforms;android-37.0` 与 `build-tools;36.0.0`。应用最低 API 为 24。Gradle 版本与分发包 SHA-256 在 `gradle/wrapper/gradle-wrapper.properties`，插件与库版本在 `gradle/libs.versions.toml`。[AGP 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes) · [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html) · [Compose BOM 映射](https://developer.android.com/develop/ui/compose/bom/bom-mapping)
 
 脚本执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`（根目录选择器覆盖同名 Android 模块任务），并检查 app/core 的 JUnit XML 至少存在一项非跳过测试。后续新增 JVM 模块或变体时补充相应任务和报告检查，不削弱已有检查。默认报告路径随真实 AGP/Gradle 验证，若自定义报告路径同步调整脚本。测试报告数量不代表覆盖率或断言质量；禁止空测试。Wrapper 缺失、命令失败、基础测试未实际执行/复用有效结果均不能宣告通过。修改测试或质疑缓存时执行 `-Fresh`（重跑任务且禁用构建缓存）。
 
@@ -28,12 +28,13 @@ GitHub Actions 调用同一脚本，不重复维护验证命令。仅 PR、main 
 
 ```powershell
 adb devices -l
-.\gradlew.bat :app:installDebug
-# 安装后在模拟器或真机打开 Castora，并进入目标页面。
-adb shell input keyevent KEYCODE_DPAD_RIGHT
-.\scripts\screenshot.ps1 -Name home-tv-focused
-# 多个设备时，ADB 与截图命令都明确指定同一设备：
-.\scripts\screenshot.ps1 -Name home-tv-focused -Serial emulator-5554
+# 将示例序列号替换为选中的测试设备。触控启动入口使用 android.intent.category.LAUNCHER。
+$serial = 'emulator-5554'
+adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
+adb -s $serial shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n app.castora.receiver.debug/app.castora.receiver.MainActivity
+.\scripts\screenshot.ps1 -Name home-tv-focused -Serial $serial
+adb -s $serial shell input keyevent KEYCODE_DPAD_CENTER
+adb -s $serial shell input keyevent KEYCODE_BACK
 # 已建立非空 instrumentation 测试并连接设备后，按任务运行：
 .\gradlew.bat :app:connectedDebugAndroidTest
 ```
@@ -59,8 +60,12 @@ adb shell input keyevent KEYCODE_DPAD_RIGHT
 - 需求和重大技术/视觉/安全/授权决策：依据 AGENTS.md 事前确认。已批准产品及架构方向不重复请示。
 - 普通编码、单测、修复、局部 UI：自主执行；不擅自放宽门禁。变更审查、提交、推送、合并及发布遵循已有授权，未经授权不执行；初期由负责人确认合并。
 - 交付使用 `已通过 / 失败 / 未验证（原因） / 不适用（理由）` 区分各检查。基础检查失败、相关必要验证缺失、重大决策未批准都不得标为可发布。可以保留未完成的开发分支并明确进度，不将其作为完整功能交付。
-- AirPlay 合法实现及许可、真实 DLNA/AirPlay 联调、两路独立会话、API 24 兼容性、视觉基线及正式发布是尚未完成的验证或确认，不因 CI 绿色而消除。
+- AirPlay 合法实现及许可、真实 DLNA/AirPlay 联调、两路独立会话、完整投屏链路的 API 24 真机兼容性、视觉基线及正式发布仍需独立验证或确认。
 
-## 6. 初始验收（Step 07）
+## 6. T001 初始化验证
 
-首个任务建 app + cast-core、实际非空测试、可运行的内部产品骨架（诚实呈现尚未接收的状态），验证本地脚本、一次故意失败的测试能使检查失败并恢复后通过、至少一张真实运行截图及一次 GitHub CI。记录工具链与结果；在项目实际运行前本 Harness 只是已准备的脚本，不能宣称已验收。整体 UI 方向仍按 DESIGN.md 集中评审；不把未批准骨架当成最终视觉或公开发布产品。
+2026-12-04，本地故意改错一条设备型号断言，`:cast-core:test` 失败，`verify.ps1` 返回 1。还原断言后，`verify.ps1 -Fresh` 完成 debug 构建、app 2 项单测、core 3 项单测和 Lint。Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+
+模拟器覆盖 Android 7.0 手机（API 24）、Android 14 平板（API 34）和 Android TV 16（API 36）。实际操作覆盖打开本机信息、页面与系统返回、TV 初始焦点与焦点恢复。平板在旋转、深色模式和 200% 字号下保留详情页。已复核的 9 张中英文运行截图位于本地 `build/harness/screenshots/T001/`。
+
+工作流已通过 actionlint 静态检查。首次 GitHub 托管运行、真机体验和负责人验收仍待完成。当前页面用于内部验证，整体视觉方向按 DESIGN.md 评审。

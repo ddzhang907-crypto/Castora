@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Castora</string>
+    <string name="reception_unavailable">Casting unavailable</string>
+    <string name="unavailable_explanation">This version of Castora cannot receive content from other devices.</string>
+    <string name="device_info">Device information</string>
+    <string name="device_model">Device model</string>
+    <string name="device_unknown">Model unavailable</string>
+    <string name="android_version">Android version</string>
+    <string name="app_version">App version</string>
+    <string name="back">Back</string>
+</resources>
