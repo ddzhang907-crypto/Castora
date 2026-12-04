@@ -3,14 +3,17 @@ package app.castora.receiver
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -19,10 +22,16 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.castora.core.DeviceIdentity
 import app.castora.receiver.design.PassageTheme
 
 class MainActivity : ComponentActivity() {
+    private val host get() = (application as CastoraApplication).receiving
+    private val requestLan = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        host.enable(allowed)
+        if (!allowed) android.widget.Toast.makeText(this, R.string.lan_denied, android.widget.Toast.LENGTH_LONG).show()
+    }
+    override fun onStart() { super.onStart(); host.enter() }
+    override fun onStop() { host.leave(); super.onStop() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bar = getColor(R.color.passage_background)
@@ -32,27 +41,37 @@ class MainActivity : ComponentActivity() {
         if (tv) WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         setContent {
             val home = viewModel {
-                HomeViewModel(currentDevice(), (application as CastoraApplication).receiver.state,
+                HomeViewModel(deviceIdentity(), host.receiver.state,
                     observeNetwork(applicationContext), createSavedStateHandle())
             }
-            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { home.updateDevice(currentDevice()) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { home.updateDevice(deviceIdentity()); host.refreshPermission() }
             val device by home.device.collectAsStateWithLifecycle()
             val receiver by home.receiver.collectAsStateWithLifecycle()
             val page by home.page.collectAsStateWithLifecycle()
+            val enabled by host.enabled.collectAsStateWithLifecycle()
+            val item by host.playback.presentation.collectAsStateWithLifecycle()
+            DisposableEffect(item?.id) {
+                window.decorView.keepScreenOn = item != null
+                onDispose { window.decorView.keepScreenOn = false }
+            }
+            val clock by host.playback.clock.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
             val network by home.network.collectAsStateWithLifecycle(NetworkLink.Unknown)
             val television = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK ==
                 Configuration.UI_MODE_TYPE_TELEVISION
             PassageTheme {
-                ReceiverHome(device, receiver.reception, network, television, page, home::open, ::openNetworkSettings)
+                val playing = item
+                if (playing != null) PlaybackScreen(playing,clock,host.playback,television,
+                    { action, position -> scope.launch { host.receiver.control(playing.id,action,position) } },
+                    { scope.launch { host.receiver.end(playing.id) } })
+                else ReceiverHome(device, receiver.reception, network, television, page, home::open, ::openNetworkSettings,
+                    enabled && host.hasPermission()) {
+                    if (enabled && host.hasPermission()) host.enable(false)
+                    else if (host.hasPermission()) host.enable(true)
+                    else requestLan.launch(LAN_PERMISSION)
+                }
             }
         }
-    }
-
-    private fun currentDevice(): DeviceIdentity {
-        val systemName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
-        } else null
-        return DeviceIdentity.from(Build.MANUFACTURER, Build.MODEL, systemName)
     }
 
     private fun openNetworkSettings(): Boolean {

@@ -33,6 +33,7 @@ internal class TestSession : ProtocolSession {
     val started = CompletableDeferred<Unit>()
     val peerEnd = CompletableDeferred<Unit>()
     val commands = CopyOnWriteArrayList<SessionCommand>()
+    var lastPosition: Long? = null
     val closes = AtomicInteger()
     var starts = 0
     var running = false
@@ -49,9 +50,10 @@ internal class TestSession : ProtocolSession {
         try { peerEnd.await() } finally { running = false }
     }
 
-    override suspend fun control(command: SessionCommand): Boolean {
+    override suspend fun control(command: SessionCommand, positionMs: Long?): Boolean {
         controlling = true
         commands.add(command)
+        lastPosition = positionMs
         return try { onControl() } finally { controlling = false }
     }
 

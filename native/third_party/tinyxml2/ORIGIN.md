@@ -1,0 +1,1 @@
+TinyXML-2 11.0.0, commit `9148bdf719e997d1f474be6bcc7943881046dba1`. The two source files and zlib-style license are unmodified upstream files. CMake verifies their SHA-256 digests. [Upstream release](https://github.com/leethomason/tinyxml2/tree/9148bdf719e997d1f474be6bcc7943881046dba1)

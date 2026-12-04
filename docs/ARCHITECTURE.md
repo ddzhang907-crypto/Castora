@@ -14,7 +14,7 @@
 
 | 范畴 | 基线及实施建议 |
 | --- | --- |
-| 语言 | Kotlin 为主；必要时兼容 Java；C/C++ 和 JNI 仅在验证证明需要时引入 |
+| 语言 | Android 产品业务使用 Kotlin。DLNA、AirPlay 的发现、协议解析、协商及适用传输使用平台无关 C++17；JNI 仅负责 Android 调用与数据转换 |
 | UI | Jetpack Compose + Compose for TV；手机/平板使用适用的 Compose 组件，复用品牌令牌；原生视频 Surface 通过互操作接入 |
 | UI 状态 | 屏幕级 ViewModel、单向数据流、不可变 UI State、生命周期感知订阅 |
 | 并发 | Kotlin Coroutines、Flow/StateFlow；按生命周期和会话管理结构化并发 |
@@ -23,7 +23,7 @@
 | DLNA 媒体播放 | AndroidX Media3 / ExoPlayer 优先；图片采用独立适用渲染路径 |
 | 实时镜像 | 评估 MediaCodec + Surface；音频按实际格式选用适用解码及 AudioTrack 等输出 |
 | 设置 | DataStore；无实际结构化数据需求不引入数据库 |
-| 网络 | Android/JVM 公开网络 API；SSDP/UPnP 与 mDNS/DNS-SD 按协议需求选择实现；第三方协议栈另行核验 |
+| 网络 | 原生协议核心使用公开套接字接口，Android 提供当前局域网接口、权限及组播锁；媒体 URL 请求显式绑定该 Android Network |
 | 测试 | JUnit 单测、Android Instrumented Tests、Compose UI 测试/UI Automator 等按任务选择 |
 | 系统 | minSdk 24；compileSdk/targetSdk 按正式分发要求及兼容验证选取，不硬编码当前最新版本 |
 
@@ -78,13 +78,17 @@ Castora/
 
 ### T004 已实现的控制面
 
-- `CastoraApplication` 持有一个 `Receiver`。首页订阅其只读 `StateFlow<ReceiverState>`，本机名称和网络由 Android 分别提供。当前应用装配零个协议适配器，首页显示接收尚未启用。Activity 重建只会重新订阅。渲染绑定由后续媒体层按 `SessionId` 管理，窗口或 Surface 的销毁不会触发核心的 `end` 或 `stop`。
+- `CastoraApplication` 持有一个 `Receiver`。首页订阅其只读 `StateFlow<ReceiverState>`，本机名称和网络由 Android 分别提供。T004 骨架装配零个协议适配器。T005 起由应用按前台状态、接收设置与网络装配真实监听。Activity 重建只会重新订阅。渲染绑定由媒体层按 `SessionId` 管理，窗口或 Surface 的销毁不会触发核心的 `end` 或 `stop`。
 - 每次启动独立管理监听器。适配器完成真实监听后调用 `ready`，才能提交会话。接纳前按协议及本次连接标识去重并检查容量；只有 `Admission.Accepted` 会转移资源所有权，并分配新的内部 ID。拒绝时资源仍归适配器。监听中断会关闭该协议的接入，已接纳的会话按自身生命周期结束。
 - 会话经历连接、激活、关闭和释放。播放子状态由协议回报；适配器在事件源分配递增序号，每次连接使用独立回调。暂停和继续按 ID 与声明能力分派，每路最多一条在途命令，忙时立即反馈。快照聚合当前会话；需要可靠获知某一路的终态时，可等待对应的 `Accepted.awaitEnd()` 获取结束原因及释放结果。
 - 会话注册及主音频选择在短临界区内完成。协议工作在各自的协程中执行。结束时先取消并等待会话任务和命令，再调用一次资源释放。停止接收器会拒绝新接入，并等待全部监听器和会话收尾。连接等待上限暂取 30 秒，单次控制与释放暂取 5 秒。适配器须配合协程取消并主动解除阻塞 I/O。
 - 默认接纳上限为一个逻辑会话，可在装配时指定。关闭中的会话继续占位，释放失败或超时会保留该名额至本轮停止。首个已激活且有音轨的会话取得主音频；手动选择后保持该路，退出时按接纳顺序回退，无候选则静音。该字段表示期望的音频归属，实际输出、解码容量和同协议并发须经媒体层及设备验证。
 
 ## 5. 协议与媒体边界
+
+T005 的 `native/` 可用 CMake 在 Linux、Windows 和 Android 构建。DLNA 的单个网络循环负责 SSDP、HTTP、SOAP 和 GENA，输入大小、并存连接、订阅数量及等待时间有界。XML 使用固定版本 TinyXML-2；协议与监听代码独立实现。Android 适配器独占 Native 句柄，在同一协程中轮询，取消后先退出轮询再销毁。JNI 只在调用栈内借用引用，跨界传递控制字段和低频播放时钟。[公开 AVTransport 规范](https://upnp.org/specs/av/UPnP-av-AVTransport-v1-Service.pdf)
+
+一个 DLNA renderer 提供一个 AVTransport 实例 0。首次设置有效媒体后申请业务会话，重复 URI 保留进度，同一控制端换片替换会话；占用期间拒绝其他来源改写。来源地址用于同一局域网上的基本隔离。远端 Stop 释放媒体并短时保留 URI 供重播，本机结束清除所有权。Android 媒体层使用 Media3 和绑定网络的 OkHttp，按实际播放器回调反馈时钟，图片独立限量解码。Surface 重建只重绑输出。接收由用户在前台显式启用，网络或权限变化触发收尾及重绑定。Linux、鸿蒙适配须接入各自的网络选择和媒体后端。
 
 协议适配器负责发现/广播、连接协商、协议状态、媒体输入及协议控制反馈；core 只理解通用会话意图与必要能力，不解析 SSDP、SOAP、RTSP 等报文。保留协议专有语义及能力差异；状态与错误映射应可追溯，不虚构统一能力。
 

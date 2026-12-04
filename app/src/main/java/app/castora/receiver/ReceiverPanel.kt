@@ -32,7 +32,7 @@ import app.castora.receiver.design.*
 @Composable
 internal fun ReceiverPanel(
     page: HomePage, device: DeviceIdentity, network: NetworkLink, television: Boolean,
-    dismiss: () -> Unit, openNetworkSettings: () -> Boolean,
+    dismiss: () -> Unit, openNetworkSettings: () -> Boolean, enabled: Boolean, toggle: () -> Unit,
 ) {
     val guide = page == HomePage.Guide
     val initial = remember { FocusRequester() }
@@ -55,6 +55,8 @@ internal fun ReceiverPanel(
                         GuideContents(television)
                     } else {
                         PanelTitle(R.string.settings, R.drawable.passage_settings)
+                        PassageButton(stringResource(if (enabled) R.string.dlna_disable else R.string.dlna_enable),
+                            R.drawable.passage_link, toggle, Modifier.fillMaxWidth().padding(vertical=6.dp), television, trailing=false)
                         Detail(R.string.device_name, device.deviceName ?: stringResource(R.string.device_unknown))
                         Detail(R.string.device_model, device.deviceModel ?: stringResource(R.string.model_unknown))
                         Detail(R.string.network_label, stringResource(network.label))

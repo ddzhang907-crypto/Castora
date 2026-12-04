@@ -18,13 +18,15 @@
 .\scripts\verify.ps1
 ```
 
-本地与 CI 均使用 JDK 17。将 `JAVA_HOME` 指向 JDK，使用 `ANDROID_HOME` 或本地 `local.properties` 的 `sdk.dir` 指定 SDK。安装 `platforms;android-37.0` 与 `build-tools;36.0.0`。应用最低 API 为 24。Gradle 版本与分发包 SHA-256 在 `gradle/wrapper/gradle-wrapper.properties`，插件与库版本在 `gradle/libs.versions.toml`。[AGP 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes) · [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html) · [Compose BOM 映射](https://developer.android.com/develop/ui/compose/bom/bom-mapping)
+本地与 CI 均使用 JDK 17。将 `JAVA_HOME` 指向 JDK，使用 `ANDROID_HOME` 或本地 `local.properties` 的 `sdk.dir` 指定 SDK。安装 `platforms;android-37.0`、`build-tools;36.0.0`、`ndk;29.0.14206865`、`cmake;3.22.1`。Host 测试另需 Python 3 与 C++17 编译器（Windows 使用 VS 2022 C++ Build Tools，Linux 使用 GCC 或 Clang）。应用最低 API 为 24。Gradle 版本与分发包 SHA-256 在 `gradle/wrapper/gradle-wrapper.properties`，插件与库版本在 `gradle/libs.versions.toml`。[AGP 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes) · [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html) · [Compose BOM 映射](https://developer.android.com/develop/ui/compose/bom/bom-mapping)
 
-脚本执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`（根目录选择器覆盖同名 Android 模块任务），并检查 app/core 的 JUnit XML 至少存在一项非跳过测试。后续新增 JVM 模块或变体时补充相应任务和报告检查，不削弱已有检查。默认报告路径随真实 AGP/Gradle 验证，若自定义报告路径同步调整脚本。测试报告数量不代表覆盖率或断言质量；禁止空测试。Wrapper 缺失、命令失败、基础测试未实际执行/复用有效结果均不能宣告通过。修改测试或质疑缓存时执行 `-Fresh`（重跑任务且禁用构建缓存）。
+脚本先通过 CMake/CTest 运行原生解析与真实套接字测试（Linux 启用 ASan/UBSan），再执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`（根目录选择器覆盖同名 Android 模块任务），并检查 app、cast-media、cast-core 的 JUnit XML 至少存在一项非跳过测试。后续新增 JVM 模块或变体时补充相应任务和报告检查，不削弱已有检查。默认报告路径随真实 AGP/Gradle 验证，若自定义报告路径同步调整脚本。测试报告数量不代表覆盖率或断言质量；禁止空测试。Wrapper 缺失、命令失败、基础测试未实际执行/复用有效结果均不能宣告通过。修改测试或质疑缓存时执行 `-Fresh`（重跑任务且禁用构建缓存）。
 
 GitHub Actions 调用同一脚本，不重复维护验证命令。仅 PR、main push、人工触发，无签名和发布权限。与首次可构建工程一起提交 workflow；空仓库不应出现虚假绿色检查。若仓库套餐支持，首次 CI 成功后将 `android-check` 设为 main 合并必需检查；否则以人工检查 PR 状态作为门槛。不得绕过失败检查。CI 不安装模拟器、不访问真实发送端；执行记录与退出码只能证明已运行的检查。
 
 ## 3. UI/设备验证
+
+DLNA 的设备验证需要专用模拟器及局域网媒体源。用 NDK 的目标 ABI 编译器编译 `native/tests/android_peer.cpp`（例如 `x86_64-linux-android24-clang++ -std=c++17 -static-libstdc++ native/tests/android_peer.cpp -o build/harness/android-peer`）。准备两段可定位且长于八秒的自有媒体 `clip.mp4`、`song.wav` 和一张 `photo.png`。运行 `python scripts/test-dlna.py --serial emulator-5554 --peer build/harness/android-peer --media build/harness/fixtures --output build/harness/dlna`。控制端通过组播发现应用、发送 SOAP、读取实际媒体时钟并截屏。在同一 Wi-Fi 的手机媒体应用和实体电视上另行验证机型兼容性。Android 17 及以上需要允许本地网络权限。
 
 ```powershell
 adb devices -l

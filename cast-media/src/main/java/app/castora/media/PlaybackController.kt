@@ -1,0 +1,221 @@
+package app.castora.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Network
+import android.view.SurfaceView
+import androidx.media3.common.*
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import app.castora.core.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import okhttp3.*
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.Inet4Address
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.max
+
+enum class MediaFailure { Network, Format, Source, Playback }
+private class ImageFailure(val reason: MediaFailure) : IOException()
+data class Presentation(val id: SessionId, val media: UrlMedia, val image: Bitmap? = null,
+                        val aspect: Float = 16f/9, val firstFrame: Boolean = false, val failure: MediaFailure? = null)
+
+/** Android main thread owns the player and surface binding. A window can detach without ending its lease. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class PlaybackController(context: Context) {
+    private val app = context.applicationContext
+    private val current = MutableStateFlow<Presentation?>(null)
+    val presentation = current.asStateFlow()
+    private val time = MutableStateFlow(MediaClock())
+    val clock = time.asStateFlow()
+    private var exo: ExoPlayer? = null
+    private var surface: SurfaceView? = null
+    private var work: CoroutineScope? = null
+    private var client: OkHttpClient? = null
+    private var imageTask: Job? = null
+    private var imageReady = false
+    private var wantsPlay = false
+    private var volume = 100
+    private var muted = false
+
+    fun bind(network: Network, local: Inet4Address, prefix: Int): UrlPlayback {
+        val policy = MediaNetwork(local, prefix)
+        return object : UrlPlayback {
+            override val clock = this@PlaybackController.clock
+            override fun accepts(uri: String) = policy.valid(uri)
+            override suspend fun open(id: SessionId, media: UrlMedia) = withContext(Dispatchers.Main.immediate) {
+                if (!policy.valid(media.uri) || current.value != null) return@withContext false
+                val http = policy.client(network)
+                client = http
+                current.value = Presentation(id, media)
+                time.value = MediaClock(MediaPhase.Buffering, volume = volume, muted = muted)
+                work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                try {
+                    if (media.kind == ContentKind.Image) loadImage(id, http, media.uri) else preparePlayer(id, http, media)
+                } catch (e: IllegalStateException) {
+                    current.update { it?.copy(failure = MediaFailure.Playback) }
+                    time.value = time.value.copy(phase = MediaPhase.Error)
+                    release()
+                    return@withContext false
+                }
+                true
+            }
+            override suspend fun control(id: SessionId, command: SessionCommand, positionMs: Long?) =
+                withContext(Dispatchers.Main.immediate) { perform(id, command, positionMs) }
+            override suspend fun level(volume: Int?, muted: Boolean?) = withContext(Dispatchers.Main.immediate) {
+                volume?.let { this@PlaybackController.volume = it.coerceIn(0,100) }
+                muted?.let { this@PlaybackController.muted = it }
+                exo?.volume = gain()
+                time.value = time.value.copy(volume = this@PlaybackController.volume, muted = this@PlaybackController.muted)
+            }
+            override suspend fun close(id: SessionId) = withContext(Dispatchers.Main.immediate) {
+                if (current.value?.id == id) release()
+            }
+        }
+    }
+    fun attach(view: SurfaceView) { surface = view; exo?.setVideoSurfaceView(view) }
+    fun detach(view: SurfaceView) { if (surface === view) { exo?.clearVideoSurfaceView(view); surface = null } }
+
+    private fun release() {
+        current.value = null
+        work?.cancel(); work = null
+        imageTask = null; imageReady = false; wantsPlay = false
+        exo?.release(); exo = null
+        client?.dispatcher?.cancelAll(); client?.connectionPool?.evictAll(); client = null
+        time.value = MediaClock(volume = volume, muted = muted)
+    }
+    private fun gain() = if (muted) 0f else volume / 100f
+    private fun preparePlayer(id: SessionId, http: OkHttpClient, media: UrlMedia) {
+        val factory = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
+        val item = MediaItem.fromUri(media.uri)
+        val source = if (media.mime.endsWith("mpegurl", true)) HlsMediaSource.Factory(factory).createMediaSource(item)
+            else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+        val player = ExoPlayer.Builder(app).build()
+        exo = player
+        player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        player.volume = gain()
+        surface?.let(player::setVideoSurfaceView)
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id) sample(player) }
+            override fun onPlayerError(error: PlaybackException) {
+                val failure = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> MediaFailure.Network
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> MediaFailure.Source
+                    in 3000..4999 -> MediaFailure.Format
+                    else -> MediaFailure.Playback
+                }
+                current.update { if (it?.id == id) it.copy(failure = failure) else it }
+            }
+            override fun onRenderedFirstFrame() { current.update { if (it?.id == id) it.copy(firstFrame = true) else it } }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0)
+                    current.update { if (it?.id == id) it.copy(aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height) else it }
+            }
+        })
+        player.setMediaSource(source)
+        player.prepare()
+        work?.launch { while (isActive) { sample(player); delay(450) } }
+    }
+    private fun sample(player: Player) {
+        val phase = when {
+            player.playerError != null -> MediaPhase.Error
+            player.playbackState == Player.STATE_ENDED -> MediaPhase.Ended
+            player.playbackState == Player.STATE_BUFFERING -> MediaPhase.Buffering
+            player.isPlaying -> MediaPhase.Playing
+            player.playbackState == Player.STATE_READY && (wantsPlay || time.value.phase == MediaPhase.Paused) -> MediaPhase.Paused
+            else -> MediaPhase.Stopped
+        }
+        time.value = MediaClock(phase, player.duration.takeIf { it != C.TIME_UNSET } ?: -1,
+            player.currentPosition.coerceAtLeast(0), volume, muted, player.isCurrentMediaItemSeekable)
+    }
+    private fun perform(id: SessionId, command: SessionCommand, position: Long?): Boolean {
+        val item = current.value?.takeIf { it.id == id } ?: return false
+        if (item.media.kind == ContentKind.Image) {
+            if (command != SessionCommand.Resume) return false
+            wantsPlay = true
+            if (imageReady) time.value = time.value.copy(phase = MediaPhase.Playing)
+            else if (time.value.phase == MediaPhase.Error) loadImage(id, checkNotNull(client), item.media.uri)
+            return true
+        }
+        val p = exo ?: return false
+        when (command) {
+            SessionCommand.Resume -> {
+                wantsPlay = true
+                if (p.playerError != null) p.prepare()
+                if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition()
+                p.play()
+            }
+            SessionCommand.Pause -> {
+                p.pause()
+                if (p.playbackState == Player.STATE_READY) time.value = time.value.copy(phase = MediaPhase.Paused)
+            }
+            SessionCommand.Seek -> {
+                if (!p.isCurrentMediaItemSeekable || position == null || position < 0) return false
+                p.seekTo(position)
+            }
+        }
+        sample(p)
+        return true
+    }
+    private fun loadImage(id: SessionId, http: OkHttpClient, uri: String) {
+        imageTask?.cancel()
+        time.value = time.value.copy(phase = MediaPhase.Buffering)
+        imageTask = work?.launch {
+            try {
+                val bitmap = readImage(http, uri)
+                if (current.value?.id == id) {
+                    imageReady = true
+                    current.update { it?.copy(image = bitmap, aspect = bitmap.width.toFloat()/bitmap.height) }
+                    time.value = time.value.copy(phase = if (wantsPlay) MediaPhase.Playing else MediaPhase.Stopped)
+                }
+            } catch (e: IOException) {
+                if (current.value?.id == id) {
+                    current.update { it?.copy(failure = (e as? ImageFailure)?.reason ?: MediaFailure.Network) }
+                    time.value = time.value.copy(phase = MediaPhase.Error)
+                }
+            }
+        }
+    }
+    private suspend fun readImage(http: OkHttpClient, uri: String): Bitmap = suspendCancellableCoroutine { cont ->
+        val call = http.newCall(Request.Builder().url(uri).build())
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { cont.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val bitmap = response.use {
+                        val body = it.body ?: throw IOException("Empty image")
+                        val limit = 12 * 1024 * 1024
+                        if (!it.isSuccessful) throw ImageFailure(MediaFailure.Source)
+                        if (body.contentLength() > limit) throw ImageFailure(MediaFailure.Format)
+                        val out = ByteArrayOutputStream()
+                        val input = body.byteStream(); val buffer = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (out.size() + n > limit) throw ImageFailure(MediaFailure.Format)
+                            out.write(buffer, 0, n)
+                        }
+                        val data = out.toByteArray()
+                        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(data, 0, data.size, options)
+                        if (options.outWidth <= 0 || options.outHeight <= 0 || options.outWidth.toLong()*options.outHeight > 80_000_000 ||
+                            options.outMimeType !in setOf("image/jpeg","image/png")) throw ImageFailure(MediaFailure.Format)
+                        options.inJustDecodeBounds = false
+                        while (max(options.outWidth, options.outHeight) / options.inSampleSize.coerceAtLeast(1) > 2048)
+                            options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+                        BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: throw ImageFailure(MediaFailure.Format)
+                    }
+                    cont.resume(bitmap)
+                } catch (e: IOException) { cont.resumeWithException(e) }
+            }
+        })
+    }
+}

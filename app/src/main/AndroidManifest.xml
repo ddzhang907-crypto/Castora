@@ -6,6 +6,7 @@
     <application
         android:name=".CastoraApplication"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/media_network_security"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/tv_banner"

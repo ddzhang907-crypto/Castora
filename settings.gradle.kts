@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Castora"
-include(":app", ":cast-core")
+include(":app", ":cast-core", ":protocol-dlna", ":cast-media")

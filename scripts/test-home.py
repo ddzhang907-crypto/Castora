@@ -16,7 +16,7 @@ LABELS = {
     "step": ("Check receiver support", "确认接收能力"),
     "version": ("Castora version", "映界版本"),
     "system": ("Network settings", "网络设置"),
-    "unavailable": ("Receiver unavailable", "接收尚未启用"),
+    "unavailable": ("Not accepting sessions", "暂不接受投屏"),
     "offline": ("Network offline", "网络已断开"),
 }
 

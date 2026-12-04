@@ -1,0 +1,2 @@
+Castora uses AndroidX Media3 (The Android Open Source Project), OkHttp and Okio (Square) under the Apache License, Version 2.0. See Apache-2.0.txt and the notices in the distributed libraries.
+TinyXML-2 11.0.0 is distributed under the zlib-style license in TinyXML-2.txt. Copyright Lee Thomason and contributors. The protocol implementation does not link XCast, pupnp or UxPlay.

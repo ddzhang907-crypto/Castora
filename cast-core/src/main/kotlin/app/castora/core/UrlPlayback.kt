@@ -1,0 +1,20 @@
+package app.castora.core
+
+import kotlinx.coroutines.flow.StateFlow
+
+data class UrlMedia(val uri: String, val mime: String, val title: String, val artist: String, val kind: ContentKind)
+enum class MediaPhase { Empty, Stopped, Buffering, Playing, Paused, Error, Ended }
+data class MediaClock(
+    val phase: MediaPhase = MediaPhase.Empty, val durationMs: Long = -1, val positionMs: Long = 0,
+    val volume: Int = 100, val muted: Boolean = false, val seekable: Boolean = false,
+)
+
+/** One lease per admitted URL transport. Media bytes and platform surfaces stay with the renderer. */
+interface UrlPlayback {
+    val clock: StateFlow<MediaClock>
+    fun accepts(uri: String): Boolean
+    suspend fun open(id: SessionId, media: UrlMedia): Boolean
+    suspend fun control(id: SessionId, command: SessionCommand, positionMs: Long?): Boolean
+    suspend fun level(volume: Int?, muted: Boolean?)
+    suspend fun close(id: SessionId)
+}

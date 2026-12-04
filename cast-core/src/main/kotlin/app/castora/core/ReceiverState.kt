@@ -7,8 +7,8 @@ enum class ReceiverPhase { Stopped, Running, Stopping }
 enum class ListenerState { Stopped, Starting, Listening, Failed }
 enum class SessionPhase { Connecting, Active, Closing }
 enum class ContentKind { Video, Audio, Image, Mirroring }
-enum class PlaybackState { Buffering, Playing, Paused }
-enum class SessionCommand { Pause, Resume }
+enum class PlaybackState { Buffering, Playing, Paused, Prepared, Ended, Failed }
+enum class SessionCommand { Pause, Resume, Seek }
 enum class ControlResult { Accepted, Unsupported, Rejected, Busy, NotActive, NoSession, TimedOut, Failed }
 enum class EndReason { RemoteEnded, LocalEnded, ReceiverStopped, ConnectionTimedOut, TransportFailed }
 enum class ReleaseResult { Released, Failed, TimedOut }

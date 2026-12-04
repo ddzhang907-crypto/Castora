@@ -27,6 +27,7 @@ function Assert-ExecutedTests([string]$RelativePath) {
 
 Push-Location -LiteralPath $root
 try {
+    & (Join-Path $PSScriptRoot 'verify-native.ps1')
     if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) {
         throw 'Gradle Wrapper missing. Initialize app + cast-core in Step 07; verification has NOT passed.'
     }
@@ -37,6 +38,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Gradle failed (exit $LASTEXITCODE)" }
     Assert-ExecutedTests 'app/build/test-results/testDebugUnitTest'
     Assert-ExecutedTests 'cast-core/build/test-results/test'
+    Assert-ExecutedTests 'cast-media/build/test-results/testDebugUnitTest'
+    $python = (Get-Command python3, python -ErrorAction SilentlyContinue | Where-Object Source | Select-Object -First 1).Source
+    if ($windows) { $python = (Get-Command python -ErrorAction Stop).Source }
+    & $python (Join-Path $PSScriptRoot 'check-native-apk.py') (Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk')
+    if ($LASTEXITCODE) { throw 'Native ABI or 16 KB alignment check failed' }
     Write-Host 'PASS: debug assembly, local unit tests and Android Lint. Device, protocol and release validation are separate.'
 } finally {
     Pop-Location

@@ -1,0 +1,2 @@
+-keep class app.castora.dlna.NativeDlna { native <methods>; }
+-keepclassmembers class app.castora.dlna.DlnaCallbacks { int command(int,byte[],byte[],byte[],byte[],long); long[] clock(); }

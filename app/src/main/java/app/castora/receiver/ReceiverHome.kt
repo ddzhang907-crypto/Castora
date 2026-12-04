@@ -34,7 +34,7 @@ import app.castora.receiver.design.*
 @Composable
 internal fun ReceiverHome(
     device: DeviceIdentity, reception: Reception, network: NetworkLink, television: Boolean, page: HomePage,
-    open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean,
+    open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean, enabled: Boolean, toggle: () -> Unit,
 ) {
     val guide = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
@@ -155,7 +155,7 @@ internal fun ReceiverHome(
             }
         }
         if (page != HomePage.Home) {
-            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings)
+            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings, enabled, toggle)
         }
     }
 }
@@ -196,11 +196,13 @@ private fun Identity(
         Spacer(Modifier.height(if (television) 9.dp else 8.dp))
         NetworkLine(network, (if (television) 18f else 16f) * scale)
     }
-    if (showExplanation && (offline || reception == Reception.Unavailable)) {
+    if (showExplanation) {
         Spacer(Modifier.height(if (television) 15.dp else 14.dp))
         val message = when {
-            !offline -> R.string.unavailable_explanation
-            reception == Reception.Unavailable -> R.string.offline_explanation
+            !offline && reception == Reception.Ready -> R.string.ready_help
+            !offline && reception == Reception.Inactive -> R.string.inactive_help
+            !offline && reception == Reception.Unavailable -> R.string.unavailable_explanation
+            !offline -> R.string.session_help
             else -> R.string.offline_connect
         }
         Text(stringResource(message),

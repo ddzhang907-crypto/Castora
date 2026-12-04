@@ -75,7 +75,7 @@ class HomeViewModelTest {
                     active.complete(Unit)
                     awaitCancellation()
                 }
-                override suspend fun control(command: SessionCommand) = false
+                override suspend fun control(command: SessionCommand, positionMs: Long?) = false
                 override suspend fun close() = Unit
             }
             val session = input.admit(SessionOffer("test-attempt", ContentKind.Image, false), transport) as Admission.Accepted

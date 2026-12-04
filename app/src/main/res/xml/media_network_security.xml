@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DLNA senders serve HTTP on dynamic LAN addresses. MediaNetwork validates each destination and redirect. -->
+<network-security-config><base-config cleartextTrafficPermitted="true"/></network-security-config>

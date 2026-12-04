@@ -134,7 +134,7 @@ class Receiver(
                 val worker = entry.scope.launch(start = CoroutineStart.LAZY) { runSession(entry) }
                 entries[id] = entry
                 publish()
-                Admission.Accepted(id, entry.ended) to worker
+                Admission.Accepted(id, entry.ended, this@Receiver) to worker
             }
             worker.start()
             return admission
@@ -185,7 +185,8 @@ class Receiver(
         true
     }
 
-    suspend fun control(id: SessionId, command: SessionCommand): ControlResult {
+    suspend fun control(id: SessionId, command: SessionCommand, positionMs: Long? = null): ControlResult {
+        if ((command == SessionCommand.Seek) != (positionMs != null) || (positionMs != null && positionMs < 0)) return ControlResult.Rejected
         val task = synchronized(lock) {
             val entry = entries[id] ?: return ControlResult.NoSession
             if (entry.session.phase != SessionPhase.Active) return ControlResult.NotActive
@@ -195,7 +196,7 @@ class Receiver(
             entry.scope.async(start = CoroutineStart.LAZY) {
                 if (synchronized(lock) { entry.closing != null }) return@async ControlResult.NotActive
                 try {
-                    when (withTimeoutOrNull(IO_TIMEOUT_MS) { entry.transport.control(command) }) {
+                    when (withTimeoutOrNull(IO_TIMEOUT_MS) { entry.transport.control(command, positionMs) }) {
                         true -> ControlResult.Accepted
                         false -> ControlResult.Rejected
                         null -> ControlResult.TimedOut

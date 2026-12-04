@@ -34,6 +34,8 @@ android {
 
 dependencies {
     implementation(project(":cast-core"))
+    implementation(project(":protocol-dlna"))
+    implementation(project(":cast-media"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)

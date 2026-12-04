@@ -27,9 +27,11 @@ data class SessionOffer(
 }
 
 sealed interface Admission {
-    class Accepted internal constructor(val id: SessionId, private val completion: Deferred<SessionEnd>) : Admission {
+    class Accepted internal constructor(val id: SessionId, private val completion: Deferred<SessionEnd>, private val receiver: Receiver) : Admission {
         /** Delivers this session's result even if several sessions finish between state snapshots. */
         suspend fun awaitEnd(): SessionEnd = completion.await()
+        suspend fun control(command: SessionCommand, positionMs: Long? = null) = receiver.control(id, command, positionMs)
+        suspend fun end() = receiver.end(id)
     }
     enum class Denied : Admission { NotListening, Duplicate, AtCapacity }
 }
@@ -39,7 +41,7 @@ interface ProtocolSession {
     suspend fun run(events: SessionEvents)
 
     /** Called serially per session. True acknowledges dispatch; playback changes require a peer event. */
-    suspend fun control(command: SessionCommand): Boolean
+    suspend fun control(command: SessionCommand, positionMs: Long?): Boolean
 
     /** Called once for every admission, including cancellation before run. Must cooperate with cancellation. */
     suspend fun close()

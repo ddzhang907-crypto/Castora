@@ -7,6 +7,22 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReceiverTest {
+    @Test fun seekRoutesOnlyValidPositionsToTheOwningSession() = runTest {
+        withReceiver {
+            val video = TestSession()
+            val admission = dlna.input.admit(offer().copy(commands = setOf(SessionCommand.Seek)), video) as Admission.Accepted
+            runCurrent()
+            video.connected()
+            assertEquals(ControlResult.Rejected, admission.control(SessionCommand.Seek))
+            assertEquals(ControlResult.Rejected, admission.control(SessionCommand.Seek, -1))
+            assertEquals(ControlResult.Rejected, admission.control(SessionCommand.Pause, 5))
+            assertEquals(ControlResult.Accepted, admission.control(SessionCommand.Seek, 3750))
+            assertEquals(3750L, video.lastPosition)
+            admission.end()
+            assertEquals(ControlResult.NoSession, admission.control(SessionCommand.Seek, 0))
+            assertEquals(listOf(SessionCommand.Seek), video.commands)
+        }
+    }
     @Test fun invalidLimitsAndAmbiguousProtocolOwnershipAreRejected() {
         assertThrows(IllegalArgumentException::class.java) { Receiver(sessionLimit = 0) }
         val first = TestAdapter(CastProtocol.Dlna)
