@@ -16,6 +16,14 @@ class ReceiverStateTest {
         assertEquals("Acme AcmeOne", ReceiverState.initial("Acme", "AcmeOne").deviceName)
     }
 
+    @Test fun systemNameAndHardwareHaveSeparateMeanings() {
+        val named = ReceiverState.initial("Acme", "Panel", "  West studio  ")
+        assertEquals("West studio", named.deviceName)
+        assertEquals("Acme Panel", named.deviceModel)
+        assertEquals("Acme Panel", ReceiverState.initial("Acme", "Panel", " unknown ").deviceName)
+        assertNull(ReceiverState.initial(null, null, "West studio").deviceModel)
+    }
+
     @Test fun missingPlatformValuesDoNotLeakIntoTheDisplayName() {
         assertNull(ReceiverState.initial(" UNKNOWN ", " ").deviceName)
         assertEquals("Living Room TV", ReceiverState.initial(null, "Living Room TV").deviceName)

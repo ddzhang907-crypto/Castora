@@ -1,11 +1,31 @@
 <resources>
     <string name="app_name">Castora</string>
-    <string name="reception_unavailable">Casting unavailable</string>
-    <string name="unavailable_explanation">This version of Castora cannot receive content from other devices.</string>
-    <string name="device_info">Device information</string>
+    <string name="reception_unavailable">Receiver unavailable</string>
+    <string name="unavailable_explanation">This version cannot receive DLNA or AirPlay content.</string>
+    <string name="device_name">Device name</string>
     <string name="device_model">Device model</string>
-    <string name="device_unknown">Model unavailable</string>
+    <string name="device_unknown">Device name unavailable</string>
+    <string name="model_unknown">Model unavailable</string>
     <string name="android_version">Android version</string>
-    <string name="app_version">App version</string>
+    <string name="app_version">Castora version</string>
     <string name="back">Back</string>
+    <string name="guide">Casting guide</string>
+    <string name="settings">Settings</string>
+    <string name="network_label">Current network</string>
+    <string name="network_unknown">Network unknown</string>
+    <string name="network_offline">Network offline</string>
+    <string name="network_wifi">Wi-Fi connected</string>
+    <string name="network_ethernet">Ethernet connected</string>
+    <string name="network_cellular">Mobile network</string>
+    <string name="network_vpn">VPN connected</string>
+    <string name="network_other">Network connected</string>
+    <string name="offline_explanation">Connect this device to a network in Settings. Casting is also unavailable in this version.</string>
+    <string name="network_settings">Network settings</string>
+    <string name="network_settings_unavailable">System settings could not be opened on this device.</string>
+    <string name="guide_network_title">Check the network</string>
+    <string name="guide_network_body">The sending device and this screen typically need to be on the same local network.</string>
+    <string name="guide_source_title">Check the sending device</string>
+    <string name="guide_source_body">Casting requires a compatible app or a supported system feature. Available options vary by device.</string>
+    <string name="guide_receiver_title">Check receiver support</string>
+    <string name="guide_receiver_body">DLNA and AirPlay reception are unavailable in this version. Other devices cannot cast to this screen yet.</string>
 </resources>

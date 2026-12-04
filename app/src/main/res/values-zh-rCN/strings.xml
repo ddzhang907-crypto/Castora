@@ -1,11 +1,31 @@
 <resources>
     <string name="app_name">映界 Castora</string>
-    <string name="reception_unavailable">暂不支持接收投屏</string>
-    <string name="unavailable_explanation">当前版本的映界无法接收其他设备发送的内容。</string>
-    <string name="device_info">本机信息</string>
+    <string name="reception_unavailable">接收尚未启用</string>
+    <string name="unavailable_explanation">此版本尚不支持 DLNA 或 AirPlay 接收。</string>
+    <string name="device_name">设备名称</string>
     <string name="device_model">设备型号</string>
-    <string name="device_unknown">无法获取型号</string>
+    <string name="device_unknown">设备名称未知</string>
+    <string name="model_unknown">型号未知</string>
     <string name="android_version">Android 版本</string>
-    <string name="app_version">应用版本</string>
+    <string name="app_version">映界版本</string>
     <string name="back">返回</string>
+    <string name="guide">投屏指南</string>
+    <string name="settings">设置</string>
+    <string name="network_label">当前网络</string>
+    <string name="network_unknown">网络状态未知</string>
+    <string name="network_offline">网络已断开</string>
+    <string name="network_wifi">无线网络已连接</string>
+    <string name="network_ethernet">有线网络已连接</string>
+    <string name="network_cellular">移动网络</string>
+    <string name="network_vpn">VPN 已连接</string>
+    <string name="network_other">网络已连接</string>
+    <string name="offline_explanation">可在设置中连接网络。此版本的投屏接收尚未启用。</string>
+    <string name="network_settings">网络设置</string>
+    <string name="network_settings_unavailable">此设备无法打开系统网络设置。</string>
+    <string name="guide_network_title">检查局域网</string>
+    <string name="guide_network_body">发送设备与此屏幕通常需要接入同一局域网。</string>
+    <string name="guide_source_title">确认发送方式</string>
+    <string name="guide_source_body">投屏需要兼容的应用或系统功能，具体入口因设备而异。</string>
+    <string name="guide_receiver_title">确认接收能力</string>
+    <string name="guide_receiver_body">本版本尚未提供 DLNA 和 AirPlay 接收，其他设备暂时无法投到此屏幕。</string>
 </resources>

@@ -1,6 +1,9 @@
 <resources>
-    <style name="Theme.Castora" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Castora" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#F8F9FA</item>
+        <item name="android:windowBackground">@color/passage_background</item>
+        <item name="android:statusBarColor">@color/passage_background</item>
+        <item name="android:navigationBarColor">@color/passage_background</item>
+        <item name="android:colorAccent">@color/launcher_background</item>
     </style>
 </resources>

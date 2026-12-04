@@ -1,3 +1,4 @@
 <resources>
-    <color name="launcher_background">#303840</color>
+    <color name="launcher_background">#C0EBD2</color>
+    <color name="passage_background">#091B22</color>
 </resources>

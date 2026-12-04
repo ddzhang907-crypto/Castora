@@ -33,13 +33,18 @@ $serial = 'emulator-5554'
 adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
 adb -s $serial shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n app.castora.receiver.debug/app.castora.receiver.MainActivity
 .\scripts\screenshot.ps1 -Name home-tv-focused -Serial $serial
+python scripts/test-home.py --serial $serial --screenshots build/harness/T003/home-smoke
 adb -s $serial shell input keyevent KEYCODE_DPAD_CENTER
 adb -s $serial shell input keyevent KEYCODE_BACK
-# 已建立非空 instrumentation 测试并连接设备后，按任务运行：
+# 在专用测试设备上运行资源解码断言：
 .\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
 截图脚本使用设备临时文件和 adb pull，不通过 PowerShell 文本重定向传输 PNG；输出 `build/harness/screenshots/`。先确认选中的是测试设备，不抓取私人内容。Gradle 的设备测试可能面向多个已连接设备，按实际目标隔离设备并核验报告。
+
+首页回归脚本仅依赖 Python 3、ADB 与已安装的 debug APK。它冷启动选定的测试设备上的应用，使用 UI Automator 定位中英文操作项，通过实际方向键或点击验证指南、设置与返回。宽横屏触控布局直接检查常驻指南。可省略 `--screenshots` 只测行为。
+
+`PassageArtworkTest` 直接解码随 APK 分发的两档 WebP，验证原生像素和位图分配上限。各设备的五次采样通过测试包的 `PassageArtworkTest` 日志标签输出。AndroidX Test Runner 只进入测试 APK。
 
 新 UI 或实质性变更必须按 DESIGN.md：真实安装运行→操作→截图→具备视觉理解能力的 AI 实际打开图片审查→修改复验。记录设备/API、分辨率、语言和状态。至少覆盖适用的默认/焦点、空/失败、内容布局、中文/英文及电视遥控器；手机/平板按影响范围验证。截图采集成功不是视觉审查完成；没有设备/视觉工具时标记未验证，不冒充通过。首版整体视觉基线需要负责人批准，之后一般局部优化由 AI 自主完成。自动化 UI 测试逐步积累，不在本阶段建设截图像素回归系统。
 
@@ -60,7 +65,7 @@ adb -s $serial shell input keyevent KEYCODE_BACK
 - 需求和重大技术/视觉/安全/授权决策：依据 AGENTS.md 事前确认。已批准产品及架构方向不重复请示。
 - 普通编码、单测、修复、局部 UI：自主执行；不擅自放宽门禁。变更审查、提交、推送、合并及发布遵循已有授权，未经授权不执行；初期由负责人确认合并。
 - 交付使用 `已通过 / 失败 / 未验证（原因） / 不适用（理由）` 区分各检查。基础检查失败、相关必要验证缺失、重大决策未批准都不得标为可发布。可以保留未完成的开发分支并明确进度，不将其作为完整功能交付。
-- AirPlay 合法实现及许可、真实 DLNA/AirPlay 联调、两路独立会话、完整投屏链路的 API 24 真机兼容性、视觉基线及正式发布仍需独立验证或确认。
+- AirPlay 合法实现及许可、真实 DLNA/AirPlay 联调、两路独立会话、完整投屏链路的 API 24 真机兼容性、代表性电视的视觉验收及正式发布仍需独立验证或确认。
 
 ## 6. T001 初始化验证
 
@@ -68,4 +73,4 @@ adb -s $serial shell input keyevent KEYCODE_BACK
 
 模拟器覆盖 Android 7.0 手机（API 24）、Android 14 平板（API 34）和 Android TV 16（API 36）。实际操作覆盖打开本机信息、页面与系统返回、TV 初始焦点与焦点恢复。平板在旋转、深色模式和 200% 字号下保留详情页。已复核的 9 张中英文运行截图位于本地 `build/harness/screenshots/T001/`。
 
-工作流已通过 actionlint 静态检查。首次 GitHub 托管运行、真机体验和负责人验收仍待完成。当前页面用于内部验证，整体视觉方向按 DESIGN.md 评审。
+工作流已通过 actionlint 静态检查。上述记录针对 T001 内部骨架。正式首页的品牌基线见 DESIGN.md。
