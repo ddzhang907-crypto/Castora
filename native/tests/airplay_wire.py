@@ -10,6 +10,7 @@ import sys
 import time
 import uuid
 from contextlib import closing
+from rtsp_transport import verify_transport
 
 SERVICE = "_airplay._tcp.local"
 RAOP = "_raop._tcp.local"
@@ -170,6 +171,8 @@ def verify_discovery(local, ip, mirror, expected_port=None):
 def verify(port, mirror):
     ip = "127.0.0.1"
     _, txt = verify_discovery(ip, ip, mirror, port)
+    if mirror:
+        verify_transport(ip, ip, port)
     sid = str(uuid.uuid4())
 
     def http(method, path, body=b"", headers=None, expected=200, session=sid):

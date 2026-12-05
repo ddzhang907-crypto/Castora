@@ -1,0 +1,165 @@
+#include "transport.hpp"
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <random>
+
+namespace castora::airplay {
+using namespace net;
+using namespace std::chrono_literals;
+namespace {
+Fd endpoint(const std::string &ip, int type, uint16_t &port) {
+    Fd fd(socket(AF_INET, type, 0));
+    auto addr = address(ip, 0);
+    Length len = sizeof(addr);
+    if (!selectable(fd.s) || !nonblock(fd.s) || bind(fd.s, reinterpret_cast<sockaddr *>(&addr), len) != 0 ||
+        (type == SOCK_STREAM && listen(fd.s, 2) != 0) ||
+        getsockname(fd.s, reinterpret_cast<sockaddr *>(&addr), &len) != 0)
+        return Fd{};
+    port = ntohs(addr.sin_port);
+    return fd;
+}
+void timestamp(char *p) {
+    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+    uint64_t stamp = ((static_cast<uint64_t>(ns / 1000000000) + 2208988800ull) << 32) |
+                     ((static_cast<uint64_t>(ns % 1000000000) << 32) / 1000000000);
+    for (int i = 7; i >= 0; --i) {
+        p[i] = static_cast<char>(stamp);
+        stamp >>= 8;
+    }
+}
+} // namespace
+void Transport::reset() {
+    owner_ = invalid;
+    event_ = Fd{};
+    eventListener_ = Fd{};
+    timing_ = Fd{};
+    session_.clear();
+    sender_ = {};
+    eventPort_ = clockPort_ = 0;
+    nextTiming_ = {};
+}
+void Transport::disconnected(Socket control) {
+    if (owns(control))
+        reset();
+}
+Reply Transport::setup(const plist::Value &body, Socket control, const std::string &peer) {
+    using V = plist::Value;
+    if (body.kind != V::Dict)
+        return {400};
+    if (owner_ != invalid && !owns(control))
+        return {453};
+    if (body.get("ekey") || body.get("eiv") || body.get("shk"))
+        return {501};
+    auto encryption = body.get("et");
+    if (encryption && (encryption->kind != V::Integer || encryption->integer != 0))
+        return {501};
+    if (body.get("streams"))
+        return {501};
+    auto clock = body.get("timingPort");
+    if (!clock || clock->kind != V::Integer || clock->integer < 1024 || clock->integer > 65535)
+        return {400};
+    auto protocol = body.string("timingProtocol");
+    if (!protocol.empty() && protocol != "NTP")
+        return {461};
+    if (!owns(control)) {
+        uint16_t timingPort = 0, eventPort = 0;
+        auto timing = endpoint(ip_, SOCK_DGRAM, timingPort);
+        auto listener = endpoint(ip_, SOCK_STREAM, eventPort);
+        if (timing.s == invalid || listener.s == invalid)
+            return {503};
+        auto remote = address(peer, static_cast<int>(clock->integer));
+        if (connect(timing.s, reinterpret_cast<sockaddr *>(&remote), sizeof(remote)) != 0)
+            return {503};
+        eventListener_ = std::move(listener);
+        timing_ = std::move(timing);
+        owner_ = control;
+        sender_ = remote;
+        eventPort_ = eventPort;
+        clockPort_ = timingPort;
+        session_ = std::to_string(1ull + std::random_device{}());
+    } else if (ntohs(sender_.sin_port) != clock->integer)
+        return {455};
+    return {200,
+            plist::encode(V::dict({{"eventPort", V::num(eventPort_)}, {"timingPort", V::num(clockPort_)}})),
+            "application/x-apple-binary-plist", false, "Session: " + session_ + "\r\n"};
+}
+Reply Transport::request(const Request &r, Socket control, const std::string &peer) {
+    auto sid = r.header("session");
+    if (!sid.empty() && (!owns(control) || sid.substr(0, sid.find(';')) != session_))
+        return {454};
+    if (r.method == "SETUP") {
+        try {
+            return setup(plist::decode(r.body), control, peer);
+        } catch (const plist::Invalid &) {
+            return {400};
+        }
+    }
+    if (!owns(control))
+        return {454};
+    if (r.method == "TEARDOWN") {
+        // Stream-specific removal becomes relevant once media tracks are attached.
+        if (!r.body.empty()) {
+            try {
+                auto params = plist::decode(r.body);
+                if (params.kind != plist::Value::Dict)
+                    return {400};
+            } catch (const plist::Invalid &) {
+                return {400};
+            }
+        }
+        reset();
+        return {};
+    }
+    if (r.method == "GET_PARAMETER" && r.body.empty())
+        return {};
+    return {455};
+}
+void Transport::watch(fd_set &reads, Socket &top) const {
+    for (auto fd : {eventListener_.s, event_.s, timing_.s})
+        if (fd != invalid) {
+            FD_SET(fd, &reads);
+            top = std::max(top, fd);
+        }
+}
+void Transport::poll() {
+    if (owner_ == invalid)
+        return;
+    sockaddr_in peer{};
+    Length length = sizeof(peer);
+    Fd incoming(accept(eventListener_.s, reinterpret_cast<sockaddr *>(&peer), &length));
+    if (selectable(incoming.s) && peer.sin_addr.s_addr == sender_.sin_addr.s_addr && event_.s == invalid &&
+        nonblock(incoming.s))
+        event_ = std::move(incoming);
+    if (event_.s != invalid) {
+        char byte;
+        int n = recv(event_.s, &byte, 1, MSG_PEEK);
+        if (n == 0 || (n < 0 && !again()) || n > 0)
+            event_ = Fd{};
+    }
+    if (Time::now() >= nextTiming_) {
+        std::array<char, 32> message{};
+        message[0] = static_cast<char>(0x80);
+        message[1] = static_cast<char>(0xd2);
+        message[3] = 7;
+        timestamp(message.data() + 24);
+        send(timing_.s, message.data(), 32, send_flags);
+        nextTiming_ = Time::now() + 3s;
+    }
+    for (int i = 0; i < 4; i++) {
+        std::array<char, 33> msg{};
+        int n = recv(timing_.s, msg.data(), static_cast<int>(msg.size()), 0);
+        if (n < 0)
+            break;
+        if (n != 32 || static_cast<uint8_t>(msg[1]) != 0xd2)
+            continue;
+        msg[1] = static_cast<char>(0xd3);
+        std::copy_n(msg.data() + 24, 8, msg.data() + 8);
+        timestamp(msg.data() + 16);
+        timestamp(msg.data() + 24);
+        send(timing_.s, msg.data(), 32, send_flags);
+    }
+}
+} // namespace castora::airplay

@@ -1,5 +1,6 @@
 #include "../net/socket.hpp"
 #include "airplay.hpp"
+#include "transport.hpp"
 #include <algorithm>
 #include <chrono>
 #include <random>
@@ -57,6 +58,10 @@ std::string encode(const Reply &r, const Request &req, bool close) {
     case 431:
         reason = "Header Fields Too Large";
         break;
+    case 453: reason = "Not Enough Bandwidth"; break;
+    case 454: reason = "Session Not Found"; break;
+    case 455: reason = "Method Not Valid in This State"; break;
+    case 461: reason = "Unsupported Transport"; break;
     case 501:
         reason = "Not Implemented";
         break;
@@ -77,7 +82,7 @@ std::string encode(const Reply &r, const Request &req, bool close) {
         out += "Allow: OPTIONS, GET, POST\r\nPublic: OPTIONS, GET, POST\r\n";
     if (!r.type.empty())
         out += "Content-Type: " + r.type + "\r\n";
-    return out + "Content-Length: " + std::to_string(r.body.size()) + "\r\n\r\n" + r.body;
+    return out + r.headers + "Content-Length: " + std::to_string(r.body.size()) + "\r\n\r\n" + r.body;
 }
 } // namespace
 struct Server::Impl {
@@ -85,6 +90,7 @@ struct Server::Impl {
     Fd tcp, udp;
     Identity initial, id;
     std::unique_ptr<Control> control;
+    Transport transport;
     std::vector<Client> clients;
     uint32_t network = 0, mask = 0;
     int port = 0, probes = 0, renames = 0;
@@ -94,7 +100,7 @@ struct Server::Impl {
     std::map<std::pair<std::string, int>, Time::time_point> lastTrace;
     std::mt19937 rng{std::random_device{}()};
     Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
-         const std::string &public_key) {
+         const std::string &public_key) : transport(ip) {
         require(prefix >= 1 && prefix <= 32, "Invalid interface prefix");
         auto addr = address(ip, 0);
         mask = 0xffffffffu << (32 - prefix);
@@ -268,6 +274,10 @@ struct Server::Impl {
             } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
                 r = {403};
                 c.close = true;
+            } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
+                       (req.method == "SETUP" || req.method == "TEARDOWN" || req.method == "RECORD" ||
+                        req.method == "FLUSH" || req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")) {
+                r = transport.request(req, c.fd.s, c.peer);
             } else {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b);
             }
@@ -312,6 +322,7 @@ struct Server::Impl {
         Socket top = std::max(tcp.s, udp.s);
         FD_SET(tcp.s, &reads);
         FD_SET(udp.s, &reads);
+        transport.watch(reads,top);
         for (auto &c : clients) {
             process(c, b, crypto, trace);
             top = std::max(top, c.fd.s);
@@ -328,6 +339,7 @@ struct Server::Impl {
             throw std::runtime_error("Socket poll failed");
         }
         auto now = Time::now();
+        transport.poll();
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
             bool done = now >= c.deadline || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
@@ -354,9 +366,10 @@ struct Server::Impl {
                     done = c.close;
                 }
             }
-            if (done)
+            if (done) {
+                transport.disconnected(c.fd.s);
                 it = clients.erase(it);
-            else
+            } else
                 ++it;
         }
         if (FD_ISSET(tcp.s, &reads)) {
