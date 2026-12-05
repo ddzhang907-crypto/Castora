@@ -232,6 +232,10 @@ class WfdConnectionTest {
             bytes.asList().chunked(7).forEach { socket.getOutputStream().write(it.toByteArray()) }
             socket.getOutputStream().flush()
         }
+        fun sendTogether(first: RtspMessage, second: RtspMessage) {
+            socket.getOutputStream().write(first.encode() + second.encode())
+            socket.getOutputStream().flush()
+        }
         fun read(): RtspMessage {
             val bytes = ByteArray(4096)
             while (pending.isEmpty()) {
@@ -349,8 +353,9 @@ class WfdConnectionTest {
                             setup(wire) { clock.set(120_000); Thread.sleep(100); assertTrue(result.isActive) }
                             val play = wire.read(); assertEquals("PLAY", play.method)
                             clock.set(179_000); delay(100); assertTrue(result.isActive)
-                            wire.send(RtspMessage.response(play))
-                            wire.request("GET_PARAMETER", 777); assertEquals(777, wire.read().cseq)
+                            wire.sendTogether(RtspMessage.response(play), RtspMessage(
+                                "GET_PARAMETER rtsp://127.0.0.1/wfd1.0 RTSP/1.0", mapOf("cseq" to "777")))
+                            assertEquals(777, wire.read().cseq)
                             wire.request("TEARDOWN", 99); assertEquals(99, wire.read().cseq)
                         }
                     }
@@ -358,7 +363,8 @@ class WfdConnectionTest {
                     assertTrue(logs.any { it.contains("RTSP wire") && it.contains("data=SETUP ") })
                     assertTrue(logs.any { it.contains("RTSP wire") && it.contains("data=PLAY ") })
                     assertTrue(logs.any { it.contains("RTSP handshake") && it.contains("match=PLAY peerResponseMs=") })
-                    assertFalse(logs.any { it.contains("RTSP handshake") && it.contains("cseq=777") })
+                    assertFalse("A keepalive following the PLAY response belongs to the streaming phase",
+                        logs.any { it.contains("RTSP handshake") && it.contains("cseq=777") })
                 } finally { connection.close(); result.cancelAndJoin() }
             }
         }

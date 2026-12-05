@@ -11,5 +11,6 @@ docs/design/T005-UI-R1/** -text whitespace=trailing-space,space-before-tab,cr-at
 native/opus/third_party/** -text -whitespace
 third_party/webrtc/**/*.aar binary
 third_party/webrtc/LICENSE.md -text -whitespace
+modules/protocols/miracast/miracast-hdcp-software/src/main/resources/hdcp2.srm binary
 modules/media/playback-realtime/src/main/assets/licenses/APPLE-ALAC-LICENSE.txt -text -whitespace
 tools/lib/webcast/webrtc_mirror.py text eol=lf

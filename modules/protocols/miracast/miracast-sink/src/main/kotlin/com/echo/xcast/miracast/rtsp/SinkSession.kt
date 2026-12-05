@@ -264,8 +264,9 @@ class SinkSession(private val local: InetAddress, private val remote: InetAddres
                         }
                         framer.feed(bytes, count) { message, wire ->
                             wireTrace.received(message, wire)
-                            trace?.received(message, receivedAt, negotiation.phase)
                         }.forEach {
+                            // Each message may advance the phase before the next message from this TCP read.
+                            trace?.received(it, receivedAt, negotiation.phase)
                             startup.stage("first_rtsp", receivedAt)
                             if (negotiation.phase == WfdNegotiation.Phase.NEGOTIATING) {
                                 if (it.method == "GET_PARAMETER" && it.body.isNotBlank()) {

@@ -38,11 +38,13 @@ class WirelessPlaybackTest {
         val port = ServerSocket(0).use { it.localPort }
         val source = SourceSession(recording.config(), { RecordedTsProducer(replay) }, { _, _ -> })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val decoded = CompletableDeferred<Unit>()
+        val hardware = CompletableDeferred<Unit>()
+        val displayed = CompletableDeferred<Unit>()
         val audio = CompletableDeferred<Unit>()
         val log = LogSink { tag, message, error ->
             android.util.Log.d(tag, message, error)
-            if ("event=first_decoded" in message) decoded.complete(Unit)
+            if ("hardware=true" in message) hardware.complete(Unit)
+            if ("event=first_output" in message) displayed.complete(Unit)
             if ("backend=Oboe" in message) audio.complete(Unit)
         }
         val wire = IpMiracastReceiver(ip, ip, port, log = log)
@@ -55,30 +57,39 @@ class WirelessPlaybackTest {
         val activity = withContext(Dispatchers.Main) {
             ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(ActivityStage.RESUMED).filterIsInstance<MainActivity>().single()
         }
-            try {
-                scope.launch { receiver.state.collect { adapter.audioOwner(it.mainAudio) } }
-                val sender = async(Dispatchers.IO) { source.run(ResolvedLink(ip, ip, port)) }
-                withTimeout(25_000) {
-                    source.state.first { it.stage == Stage.LISTENING }
-                    assertTrue(receiver.start())
-                    val tile = adapter.tiles.first { it.isNotEmpty() }.single()
-                    withContext(Dispatchers.Main) {
-                        surface = tile.surfaces.create(activity, scope).also { target ->
-                            activity.addContentView(target.view, ViewGroup.LayoutParams(-1, -1))
-                            target.bind(tile.renderId)
-                        }
+        try {
+            scope.launch { receiver.state.collect { adapter.audioOwner(it.mainAudio) } }
+            val sender = async(Dispatchers.IO) { source.run(ResolvedLink(ip, ip, port)) }
+            withTimeout(25_000) {
+                source.state.first { it.stage == Stage.LISTENING }
+                assertTrue(receiver.start())
+                val tile = adapter.tiles.first { it.isNotEmpty() }.single()
+                withContext(Dispatchers.Main) {
+                    surface = tile.surfaces.create(activity, scope).also { target ->
+                        activity.addContentView(target.view, ViewGroup.LayoutParams(-1, -1))
+                        target.bind(tile.renderId)
                     }
-                    decoded.await()
-                    audio.await()
-                    sender.await()
-                    receiver.state.first { it.sessions.isEmpty() }
                 }
-            } finally {
-                source.stop()
-                receiver.stop()
-                withContext(Dispatchers.Main) { surface?.close(); activity.finish() }
-                scope.cancel()
-                fixture.delete()
+                hardware.await()
+                displayed.await()
+                audio.await()
+                if (InstrumentationRegistry.getArguments().getString("capture") == "true") {
+                    val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                    try {
+                        context.cacheDir.resolve("miracast-frame.png").outputStream().use {
+                            assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                        }
+                    } finally { bitmap.recycle() }
+                }
+                sender.await()
+                receiver.state.first { it.sessions.isEmpty() }
             }
+        } finally {
+            source.stop()
+            receiver.stop()
+            withContext(Dispatchers.Main) { surface?.close(); activity.finish() }
+            scope.cancel()
+            fixture.delete()
+        }
     }
 }

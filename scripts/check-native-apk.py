@@ -25,10 +25,15 @@ def verify(apk, sender=False, variant=None):
         required = {"libxcast_opus_jni.so": full - {"x86"}}
     abis = {name: set() for name in required}
     with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
-        assert not any(name.endswith("/hdcp/identity.bin") for name in archive.namelist()), "Device identity packaged in APK"
+        for path in archive.namelist():
+            filename = path.rsplit("/", 1)[-1].lower()
+            assert filename != "receiver.identity" and not ("/" + path.lower()).endswith("/hdcp/identity.bin"), "Device identity packaged in APK"
+            assert not filename.endswith((".jks", ".keystore")), "Signing keystore packaged in APK"
         if variant == "standard":
             manifest = archive.read("AndroidManifest.xml")
-            for permission in ("android.permission.CONFIGURE_WIFI_DISPLAY", "android.permission.NETWORK_SETTINGS"):
+            for permission in ("android.permission.CONFIGURE_WIFI_DISPLAY", "android.permission.NETWORK_SETTINGS",
+                               "android.permission.NETWORK_STACK", "android.permission.OVERRIDE_WIFI_CONFIG",
+                               "android.permission.MANAGE_WIFI_NETWORK_SELECTION"):
                 assert all(permission.encode(enc) not in manifest for enc in ("utf-8", "utf-16le")), permission
             for name in archive.namelist():
                 assert not name.endswith("/libmiracast_udp.so"), name
