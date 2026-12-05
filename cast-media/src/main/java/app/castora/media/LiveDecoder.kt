@@ -20,6 +20,12 @@ internal class LiveDecoder(
     private val queuedBytes = AtomicLong()
     private val running = AtomicBoolean(true)
     private val reset = AtomicBoolean()
+    val playedMs = AtomicLong()
+    @Volatile var gain = 1f
+    private var appliedGain = -1f
+    private var sinkBase = 0L
+    private var lastHead = 0L
+    private var frames = 0L
     @Volatile var surface: Surface? = null
     private var video: MediaCodec? = null
     private var audio: MediaCodec? = null
@@ -52,6 +58,15 @@ internal class LiveDecoder(
     }
     fun flush() { reset.set(true) }
     fun close() { running.set(false); worker.interrupt() }
+    fun awaitClosed() { worker.join(2500) }
+    private fun sampleHead() {
+        val track = speaker ?: return
+        val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+        frames += (head - lastHead) and 0xffffffffL
+        lastHead = head
+        playedMs.set(sinkBase + frames * 1000 / track.sampleRate)
+        if (appliedGain != gain) { appliedGain = gain; track.setVolume(appliedGain) }
+    }
     private fun drainQueue() {
         while (true) {
             val p = queue.poll() ?: break
@@ -65,7 +80,7 @@ internal class LiveDecoder(
                     drainQueue()
                     video?.release(); video = null
                     audio?.release(); audio = null
-                    speaker?.release(); speaker = null
+                    sampleHead(); speaker?.release(); speaker = null
                     waitForIdr = true; hasPicture = false; hasSound = false
                 }
                 val p = queue.poll(10, TimeUnit.MILLISECONDS)
@@ -84,6 +99,7 @@ internal class LiveDecoder(
                 }
                 video?.let { drain(it, true) }
                 audio?.let { drain(it, false) }
+                sampleHead()
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -128,7 +144,7 @@ internal class LiveDecoder(
     }
     private fun audioPacket(p: Packet) {
         if (p.rate !in 8000..192000 || p.channels !in 1..2) return
-        val mime = if (p.format == LiveFormat.Alac) "audio/alac" else MediaFormat.MIMETYPE_AUDIO_AAC
+        val mime = MediaFormat.MIMETYPE_AUDIO_AAC
         if (audioType != p.format || audioRate != p.rate || audioChannels != p.channels) {
             audio?.release(); audio = null
             audioType = p.format; audioRate = p.rate; audioChannels = p.channels
@@ -184,14 +200,17 @@ internal class LiveDecoder(
         val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         var track = speaker
         if (track == null || track.sampleRate != rate || track.channelCount != channels) {
+            sampleHead()
             track?.release()
             val fmt = AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(mask).build()
             track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
                 .setAudioFormat(fmt).setTransferMode(AudioTrack.MODE_STREAM)
                 .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate,mask,AudioFormat.ENCODING_PCM_16BIT),rate*channels/10)).build()
+            sinkBase = playedMs.get(); frames = 0; lastHead = 0
+            appliedGain = gain; track.setVolume(appliedGain)
             track.play(); speaker = track
         }
-        while (running.get() && bytes.hasRemaining()) {
+        while (running.get() && !reset.get() && bytes.hasRemaining()) {
             val written = track.write(bytes,bytes.remaining(),AudioTrack.WRITE_NON_BLOCKING)
             check(written >= 0)
             if (written == 0) Thread.sleep(3)
@@ -199,10 +218,6 @@ internal class LiveDecoder(
         }
     }
     private fun audioConfig(format: LiveFormat, rate: Int, channels: Int): ByteArray {
-        if (format == LiveFormat.Alac) {
-            return ByteBuffer.allocate(24).putInt(352).put(0).put(16).put(40).put(10).put(14)
-                .put(channels.toByte()).putShort(255).putInt(0).putInt(0).putInt(rate).array()
-        }
         val index = listOf(96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000).indexOf(rate)
         require(index >= 0)
         if (format == LiveFormat.AacEld) {

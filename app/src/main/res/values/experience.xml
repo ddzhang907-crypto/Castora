@@ -41,6 +41,7 @@
     <string name="cast_local">Play locally</string>
     <string name="cast_output">Cast</string>
     <string name="cast_more">More controls</string>
+    <string name="cast_show_controls">Show playback controls</string>
     <string name="cast_timeline">Playback position</string>
     <string name="cast_no_seek">Seeking unavailable</string>
     <string name="cast_now">Now playing</string>

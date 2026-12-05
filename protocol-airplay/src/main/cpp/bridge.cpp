@@ -81,6 +81,30 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
             return result;
         };
         castora::airplay::LiveBackend live;
+        auto metadata = e->GetMethodID(cls, "liveMetadata", "([B[B[B)V");
+        auto progress = e->GetMethodID(cls, "liveProgress", "(JJZ)V");
+        auto volume = e->GetMethodID(cls, "liveVolume", "(D)V");
+        if (!metadata || !progress || !volume)
+            throw std::runtime_error("Missing music provider");
+        live.metadata = [&](const std::string &title, const std::string &artist,
+                            const std::optional<std::string> &art) {
+            if (e->PushLocalFrame(4) < 0)
+                throw std::runtime_error("JNI frame");
+            auto t = binary(e, title), a = binary(e, artist), cover = art ? binary(e, *art) : nullptr;
+            if (!e->ExceptionCheck())
+                e->CallVoidMethod(callback, metadata, t, a, cover);
+            e->PopLocalFrame(nullptr);
+            checked();
+        };
+        live.progress = [&](int64_t pos, int64_t dur, bool canSeek) {
+            e->CallVoidMethod(callback, progress, static_cast<jlong>(pos), static_cast<jlong>(dur),
+                              static_cast<jboolean>(canSeek));
+            checked();
+        };
+        live.volume = [&](double gain) {
+            e->CallVoidMethod(callback, volume, gain);
+            checked();
+        };
         live.open = [&](bool mirror) {
             int code = e->CallIntMethod(callback, open, static_cast<jboolean>(mirror));
             checked();

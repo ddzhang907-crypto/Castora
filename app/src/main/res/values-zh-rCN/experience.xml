@@ -41,6 +41,7 @@
     <string name="cast_local">本机播放</string>
     <string name="cast_output">投屏</string>
     <string name="cast_more">更多控制</string>
+    <string name="cast_show_controls">显示播放控制栏</string>
     <string name="cast_timeline">播放进度</string>
     <string name="cast_no_seek">不可定位</string>
     <string name="cast_now">正在播放</string>

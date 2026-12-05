@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.net.Network
 import android.view.SurfaceView
 import android.view.SurfaceHolder
-import android.os.SystemClock
 import java.nio.ByteBuffer
 import androidx.media3.common.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -86,13 +85,18 @@ class PlaybackController(context: Context) {
             private var coverJob: Job? = null
             override fun offer(format: LiveFormat, bytes: ByteBuffer, timestampUs: Long, sampleRate: Int, channels: Int) =
                 decoder.offer(format, bytes, timestampUs, sampleRate, channels)
-            override fun flush() { decoder.flush() }
+            override fun flush() {
+                decoder.flush()
+                scope.launch { if (kind == ContentKind.Audio && current.value?.id == id) time.update { it.copy(phase = MediaPhase.Paused) } }
+            }
+            override fun volume(gain: Float) { decoder.gain = gain.coerceIn(0f, 1f) }
             override fun metadata(title: String?, artist: String?, artwork: ByteArray?) {
                 scope.launch {
                     if (current.value?.id != id) return@launch
                     current.update { it?.copy(media = it.media.copy(title = title ?: it.media.title, artist = artist ?: it.media.artist)) }
                     if (artwork != null) {
                         coverJob?.cancel()
+                        if (artwork.isEmpty()) { current.update { it?.copy(artwork = null) }; return@launch }
                         coverJob = scope.launch {
                             val bitmap = withContext(Dispatchers.Default) {
                                 val o=BitmapFactory.Options().apply { inJustDecodeBounds=true }
@@ -110,20 +114,20 @@ class PlaybackController(context: Context) {
             override fun progress(positionMs: Long, durationMs: Long, seekable: Boolean) {
                 scope.launch {
                     clockJob?.cancel()
-                    val base=SystemClock.elapsedRealtime()
+                    val base=decoder.playedMs.get()
                     clockJob=scope.launch {
                         while (current.value?.id==id) {
-                            val value=positionMs+SystemClock.elapsedRealtime()-base
+                            val value=positionMs+(decoder.playedMs.get()-base).coerceAtLeast(0)
                             time.update { it.copy(positionMs=if(durationMs>=0) value.coerceAtMost(durationMs) else value,
                                 durationMs=durationMs,seekable=seekable) }
-                            if(time.value.phase!=MediaPhase.Playing) break
                             delay(400)
                         }
                     }
                 }
             }
-            override suspend fun close() = withContext(Dispatchers.Main.immediate) {
-                if(current.value?.id==id) release()
+            override suspend fun close() {
+                withContext(Dispatchers.Main.immediate) { if(current.value?.id==id) release() }
+                withContext(Dispatchers.IO) { decoder.awaitClosed() }
             }
         }
     } }

@@ -1,5 +1,9 @@
 #include "airplay.hpp"
 #include "tracks.hpp"
+#include "music.hpp"
+#include "alac.hpp"
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <stdexcept>
 using namespace castora::airplay;
@@ -67,6 +71,39 @@ static void check_sender_resources(const Identity &id) {
     }
 }
 int main() {
+    for(unsigned channels:{1u,2u}){
+        // Owned PyAV-encoded signals. Independently compare every reconstructed PCM sample.
+        std::ifstream input(std::string(CASTORA_TEST_FILES)+(channels==2?"/alac-stereo.bin":"/alac-silence.bin"),std::ios::binary);
+        const std::string frame{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+        std::string pcm;
+        expect(alac_pcm16(frame.data(),frame.size(),352,channels,pcm) && pcm.size()==352*channels*2,"complete ALAC frame");
+        for(unsigned i=0;i<352;i++)for(unsigned c=0;c<channels;c++){
+            size_t j=(i*channels+c)*2;
+            auto actual=static_cast<uint16_t>(static_cast<uint8_t>(pcm[j])|(uint16_t(static_cast<uint8_t>(pcm[j+1]))<<8));
+            int expected=channels==1?0:static_cast<int>((i*(17+c*6)+3*i*i)%6500)-3250;
+            expect(actual==static_cast<uint16_t>(expected),"lossless ALAC predictor and stereo reconstruction");
+        }
+        expect(!alac_pcm16(frame.data(),frame.size()/2,352,channels,pcm),"truncated ALAC rejected");
+    }
+    {
+        Music music;
+        LiveBackend live;
+        int64_t position=-1,duration=-1;
+        live.progress=[&](int64_t p,int64_t d,bool s){position=p;duration=d;expect(!s,"seek needs a reverse channel");};
+        Request r{"SET_PARAMETER","/session","RTSP/1.0","progress: 4294923196/0/44100\r\n",{{"content-type","text/parameters"}}};
+        expect(music.parameters(r,44100).code==200,"wrapping RTP progress");
+        music.publish(live,false);
+        expect(position==1000 && duration==2000,"progress uses negotiated sample units");
+        r.body="progress: 100/125/120\r\n";expect(music.parameters(r,44100).code==400,"inverted clock rejected");
+        r.body="progress: 100/24100/0\r\n";expect(music.parameters(r,48000).code==200,"unknown duration");
+        music.publish(live,false);expect(position==500 && duration==-1,"unknown duration stays unknown");
+        r.headers["content-type"]="application/x-dmap-tagged";
+        r.body=std::string("mlit\0\0\0\x0b" "minm\0\0\0\x03" "One",19);
+        expect(music.parameters(r,44100).code==200,"bounded nested music metadata");
+        std::string title;live.metadata=[&](const auto &t,const auto &,const auto &){title=t;};
+        music.publish(live,false);expect(title=="One","sender title");
+        r.body.pop_back();expect(music.parameters(r,44100).code==400,"broken tag preserves previous title");
+    }
     {
         using namespace castora::net;
         using V=plist::Value;

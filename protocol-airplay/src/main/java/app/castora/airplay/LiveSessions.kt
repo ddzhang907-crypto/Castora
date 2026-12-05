@@ -36,6 +36,9 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
         return output?.offer(kind, bytes, pts, rate, channels) == true
     }
     fun flush() = output?.flush()
+    fun metadata(title: String, artist: String, artwork: ByteArray?) = output?.metadata(title,artist,artwork)
+    fun progress(position: Long, duration: Long, seekable: Boolean) = output?.progress(position,duration,seekable)
+    fun volume(gain: Float) = output?.volume(gain)
     fun active() = output != null
     suspend fun end() { admission?.end(); admission = null; output = null; lease = null }
 

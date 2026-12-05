@@ -286,13 +286,16 @@ internal fun PlaybackScreen(
             ContentKind.Audio -> MusicScene(item, playing, status, wide)
         }
         val tapLabel = stringResource(if (playing) R.string.play_pause else R.string.play_resume)
+        val surfaceAction = if (toggleAllowed) tapLabel else stringResource(R.string.cast_show_controls)
+        val trackSummary = listOf(item.media.title, item.media.artist).filter { it.isNotBlank() }.joinToString(", ")
         val latestToggle by rememberUpdatedState(::toggle)
         Box(
             Modifier.matchParentSize()
                 .focusRequester(capture)
                 .focusable(menu.layer == MenuLayer.Hidden)
                 .semantics {
-                    onClick(label = tapLabel) {
+                    if (music && trackSummary.isNotEmpty()) contentDescription = trackSummary
+                    onClick(label = surfaceAction) {
                         latestToggle()
                         true
                     }

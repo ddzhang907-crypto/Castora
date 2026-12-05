@@ -64,12 +64,15 @@ struct Reply {
 enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr };
 using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
 using StageTrace = std::function<void(const char *, int)>;
-enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld, Alac };
+enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld };
 struct LiveBackend {
     std::function<int(bool)> open;
     std::function<bool(SampleFormat,const char *,size_t,int64_t,int,int)> sample;
     std::function<bool()> active;
     std::function<void()> stop, flush;
+    std::function<void(const std::string &, const std::string &, const std::optional<std::string> &)> metadata;
+    std::function<void(int64_t, int64_t, bool)> progress;
+    std::function<void(double)> volume;
 };
 struct ResourceRead {
     uint64_t id;

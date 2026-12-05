@@ -1,4 +1,5 @@
 #include "tracks.hpp"
+#include "alac.hpp"
 #include <algorithm>
 #include <array>
 
@@ -63,6 +64,7 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
     bool wantVideo = false, wantAudio = false;
     uint64_t id = mirrorId_;
     int ct = ct_, rate = rate_, channels = channels_;
+    int frames = samplesPerFrame_;
     for (const auto &s : streams.array) {
         if (s.kind != V::Dict || s.get("shk") || s.get("ekey") || s.get("eiv") || number(s, "et") != 0)
             return {461};
@@ -87,7 +89,11 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
             ct = static_cast<int>(compression);
             rate = static_cast<int>(hz);
             channels = static_cast<int>(ch);
-            if (audio() && (ct != ct_ || rate != rate_ || channels != channels_))
+            auto frameSize = number(s, "spf", ct == 4 ? 1024 : ct == 8 ? 480 : 352);
+            if (frameSize == 0 || frameSize > 4096)
+                return {415};
+            frames = static_cast<int>(frameSize);
+            if (audio() && (ct != ct_ || rate != rate_ || channels != channels_ || frames != samplesPerFrame_))
                 return {455};
         } else
             return {461};
@@ -120,6 +126,7 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
         ct_ = ct;
         rate_ = rate;
         channels_ = channels;
+        samplesPerFrame_ = frames;
     }
     std::vector<V> result;
     for (const auto &s : streams.array) {
@@ -256,8 +263,14 @@ bool Tracks::audioIn(char *bytes, size_t len, const LiveBackend &live) {
         return false;
     char *data = bytes + header;
     size_t size = len - header;
+    if (ct_ == 2) {
+        std::string decoded;
+        if (!alac_pcm16(data, size, samplesPerFrame_, channels_, decoded))
+            return true;
+        return live.sample(SampleFormat::Pcm16, decoded.data(), decoded.size(),
+                           static_cast<int64_t>(extendedRtp_ * 1000000 / rate_), rate_, channels_);
+    }
     SampleFormat format = ct_ == 1   ? SampleFormat::Pcm16
-                          : ct_ == 2 ? SampleFormat::Alac
                           : ct_ == 4 ? SampleFormat::AacLc
                                      : SampleFormat::AacEld;
     if (format == SampleFormat::Pcm16) {
@@ -294,7 +307,7 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
     }
     for (auto fd : {audio_.s, audioControl_.s})
         if (fd != invalid) {
-            std::array<char, 8192> buf{};
+            std::array<char, 32768> buf{};
             for (int i = 0; i < 32; i++) {
                 sockaddr_in src{};
                 Length len = sizeof(src);

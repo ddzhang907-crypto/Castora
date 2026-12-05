@@ -34,6 +34,7 @@ void timestamp(char *p) {
 void Transport::reset(const LiveBackend &live) {
     tracks_.stop(live);
     tracks_ = Tracks{};
+    music_ = Music{};
     owner_ = invalid;
     event_ = Fd{};
     eventListener_ = Fd{};
@@ -122,8 +123,11 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                         if (!t || t->kind != plist::Value::Integer)
                             return {400};
                     }
-                    for (const auto &s : streams->array)
+                    for (const auto &s : streams->array) {
                         tracks_.remove(s.get("type")->integer, live);
+                        if (s.get("type")->integer == 96)
+                            music_ = Music{};
+                    }
                     return {};
                 }
             } catch (const plist::Invalid &) {
@@ -135,6 +139,8 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
     }
     if (r.method == "GET_PARAMETER" && r.body.empty())
         return {};
+    if ((r.method == "SET_PARAMETER" || r.method == "GET_PARAMETER") && tracks_.audio())
+        return music_.parameters(r, tracks_.rate());
     if (r.method == "RECORD")
         return {tracks_.start(live)};
     if (r.method == "FLUSH" && tracks_.any()) {
@@ -158,6 +164,8 @@ void Transport::poll(const LiveBackend &live) {
         reset(live);
         return;
     }
+    if (tracks_.audio() && tracks_.recording)
+        music_.publish(live, false);
     sockaddr_in peer{};
     Length length = sizeof(peer);
     Fd incoming(accept(eventListener_.s, reinterpret_cast<sockaddr *>(&peer), &length));

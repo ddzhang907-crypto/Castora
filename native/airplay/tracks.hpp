@@ -10,6 +10,7 @@ class Tracks {
     bool mirror() const { return mirrorListen_.s != net::invalid; }
     bool audio() const { return audio_.s != net::invalid; }
     bool any() const { return mirror() || audio(); }
+    int rate() const { return rate_; }
     int start(const LiveBackend &live);
     void stop(const LiveBackend &live);
     void remove(uint64_t type, const LiveBackend &live);
@@ -25,7 +26,7 @@ class Tracks {
     uint32_t lastRtp_ = 0;
     uint64_t extendedRtp_ = 0;
     bool haveRtp_ = false;
-    int ct_ = 0, rate_ = 44100, channels_ = 2, nalWidth_ = 4;
+    int ct_ = 0, rate_ = 44100, channels_ = 2, samplesPerFrame_ = 352, nalWidth_ = 4;
     std::string records_, config_;
     bool videoIn(const char *, size_t, const LiveBackend &);
     bool audioIn(char *, size_t, const LiveBackend &);
