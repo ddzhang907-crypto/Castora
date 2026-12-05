@@ -1,0 +1,39 @@
+{
+  "rate": [
+    {"name":"repeated RTT bursts recover without a cut","phases":[[2000,"healthy"],[4000,"rtt"],[2000,"healthy"],[4000,"rtt"],[2000,"healthy"]]},
+    {"name":"persistent RTT waits then cuts ten percent","phases":[[2000,"healthy"],[9000,"rtt"]],"reason":"persistent_network_rtt","earliestMs":7000,"latestMs":9000},
+    {"name":"high RTT with sufficient delivery keeps quality","phases":[[2000,"healthy"],[12000,"rtt_delivered"]]},
+    {"name":"missing actual sent-byte evidence cannot invent a deficit","phases":[[2000,"healthy"],[12000,"rtt_unknown"]]},
+    {"name":"severe loss can recover within four seconds","phases":[[2000,"healthy"],[4000,"loss"],[2000,"healthy"],[4000,"loss"],[2000,"healthy"]]},
+    {"name":"sustained severe loss has no fast large cut","phases":[[2000,"healthy"],[8000,"loss"]],"reason":"network_loss","earliestMs":7000,"latestMs":8000},
+    {"name":"high network delay that is draining can recover","phases":[[2000,"healthy"],[9000,"draining"]]},
+    {"name":"sustained deep queue waits before a small cut","phases":[[2000,"healthy"],[10000,"deep"]],"reason":"network_delay","earliestMs":8000,"latestMs":9000},
+    {"name":"receiver burst can drain for more than five seconds","phases":[[2000,"healthy"],[8000,"receiver_draining"]]},
+    {"name":"sustained receiver work has the same grace period","phases":[[2000,"healthy"],[8000,"receiver"]],"reason":"receiver_backlog","earliestMs":7000,"latestMs":8000},
+    {"name":"four second feedback outage recovers without a cut","phases":[[2000,"healthy"],[4000,"missing"],[2000,"healthy"]]},
+    {"name":"real feedback outage still bounds offered load","phases":[[2000,"healthy"],[7000,"missing"]],"reason":"feedback_timeout_step","earliestMs":7000,"latestMs":7100}
+  ],
+  "tier": [
+    {"name":"low budget with smooth playback retains resolution","phases":[[30000,"low"]]},
+    {"name":"nine second pressure episodes recover and reset","phases":[[4000,"healthy"],[9000,"pressure"],[2000,"healthy"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"low quality budget also requires sustained impairment","phases":[[4000,"healthy"],[15000,"low_pressure"]],"reason":"quality_floor","earliestMs":14100,"latestMs":14500},
+    {"name":"persistent playback pressure waits ten seconds","phases":[[4000,"healthy"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":14100,"latestMs":14500},
+    {"name":"stalls cannot bypass the ten second observation","phases":[[4000,"healthy"],[16000,"stall"]],"reason":"playback_stalled","earliestMs":15000,"latestMs":15500},
+    {"name":"stale feedback discards previous pressure","phases":[[4000,"healthy"],[9000,"pressure"],[2000,"missing"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"720 is the final tier even under prolonged pressure","initial":3,"phases":[[4000,"healthy"],[30000,"low_pressure"]]}
+  ],
+  "extendedTier": [
+    {"name":"UHD30 low bitrate with smooth playback retains resolution","initial":1,"phases":[[30000,"low"]]},
+    {"name":"UHD30 transient pressure recovers","initial":1,"phases":[[4000,"healthy"],[9000,"pressure"],[2000,"healthy"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"UHD30 sustained impairment at low bitrate steps down once","initial":1,"phases":[[4000,"healthy"],[15000,"low_pressure"]],"reason":"quality_floor","earliestMs":14100,"latestMs":14500},
+    {"name":"UHD30 sustained pressure keeps original observation window","initial":1,"phases":[[4000,"healthy"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":14100,"latestMs":14500},
+    {"name":"QHD60 low bitrate with smooth playback retains resolution","initial":2,"phases":[[30000,"low"]]},
+    {"name":"QHD60 transient pressure recovers","initial":2,"phases":[[4000,"healthy"],[9000,"pressure"],[2000,"healthy"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"QHD60 sustained impairment at low bitrate steps down once","initial":2,"phases":[[4000,"healthy"],[15000,"low_pressure"]],"reason":"quality_floor","earliestMs":14100,"latestMs":14500},
+    {"name":"QHD60 sustained pressure keeps original observation window","initial":2,"phases":[[4000,"healthy"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":14100,"latestMs":14500},
+    {"name":"QHD30 low bitrate with smooth playback retains resolution","initial":3,"phases":[[30000,"low"]]},
+    {"name":"QHD30 transient pressure recovers","initial":3,"phases":[[4000,"healthy"],[9000,"pressure"],[2000,"healthy"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"QHD30 sustained impairment at low bitrate steps down once","initial":3,"phases":[[4000,"healthy"],[15000,"low_pressure"]],"reason":"quality_floor","earliestMs":14100,"latestMs":14500},
+    {"name":"QHD30 sustained pressure keeps original observation window","initial":3,"phases":[[4000,"healthy"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":14100,"latestMs":14500}
+  ]
+}

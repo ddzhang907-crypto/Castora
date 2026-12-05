@@ -1,0 +1,28 @@
+<resources>
+    <string name="web_share">Web sharing</string>
+    <string name="web_pair_tip">Open this address on your computer, enter the code, then choose a tab, window or screen.</string>
+    <string name="wall_full">All sharing slots are in use.</string>
+    <string name="web_unavailable">The pairing service is unavailable.</string>
+    <string name="web_home_code">Web · %1$s</string>
+    <string name="wall_expand">Enlarge</string>
+    <string name="wall_grid">Show all</string>
+    <string name="wall_listen">Listen here</string>
+    <string name="wall_move">Swap positions</string>
+    <string name="wall_control">Control sender</string>
+    <string name="wall_end">End sharing</string>
+    <string name="wall_end_source">End sharing from %1$s?</string>
+    <string name="wall_fingerprints">Compare both fingerprints on the sender.\n\nReceiver   %1$s\nSender   %2$s</string>
+    <string name="wall_allow">Allow</string>
+    <string name="wall_leave_control">Leave remote control</string>
+    <string name="wall_main_audio">Main audio</string>
+    <string name="guide_private">Castora Sender</string>
+    <string name="guide_private_1">Join the same network</string>
+    <string name="guide_private_1_body">Connect both devices to the same local network, or connect the sender to this receiver’s hotspot.</string>
+    <string name="guide_private_2">Open Castora Sender</string>
+    <string name="guide_private_2_body">Open Castora Sender on Android, Windows or Linux. Available receivers appear in the device list.</string>
+    <string name="guide_private_displays">Available receivers</string>
+    <string name="guide_private_3">Choose your receiver</string>
+    <string name="guide_private_3_body">Select %1$s, choose a display and start sharing. Approve the screen sharing prompt if your system asks.</string>
+    <string name="guide_private_4">Finish sharing</string>
+    <string name="guide_private_4_body">Stop sharing on the sender or end this session on the receiver. Other sessions can continue.</string>
+</resources>

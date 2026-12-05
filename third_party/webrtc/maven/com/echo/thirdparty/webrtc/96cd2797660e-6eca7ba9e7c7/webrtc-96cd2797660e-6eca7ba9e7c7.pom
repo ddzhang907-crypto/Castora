@@ -1,0 +1,1 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>com.echo.thirdparty</groupId><artifactId>webrtc</artifactId><version>96cd2797660e-6eca7ba9e7c7</version><packaging>aar</packaging><name>Pinned upstream WebRTC</name></project>

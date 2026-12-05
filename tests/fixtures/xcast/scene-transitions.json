@@ -1,0 +1,23 @@
+{
+  "description": "Real movie cuts, full-screen image changes, scrolling, static-to-motion bursts and Android activity/orientation transitions. Durations exclude commands/screenshots. Start casting before running.",
+  "steps": [
+    {"label": "静态阅读基线", "scene": "static", "seconds": 8},
+    {"label": "图文长列表快速滑动", "scene": "feed", "seconds": 20, "screenshot": true},
+    {"label": "每秒整屏图片硬切", "scene": "cuts", "seconds": 20, "screenshot": true},
+    {"label": "静态8秒到动态4秒反复切换", "scene": "burst", "seconds": 36, "screenshot": true},
+    {"label": "竖屏播放1080P影片", "scene": "video", "seconds": 30, "screenshot": true},
+    {"label": "横屏播放完整1080P影片", "scene": "video", "orientation": "landscape", "seconds": 53, "screenshot": true},
+    {"label": "视频跳转34秒", "scene": "video", "orientation": "landscape", "seekMs": 34000, "seconds": 5},
+    {"label": "视频跳转8秒", "scene": "video", "orientation": "landscape", "seekMs": 8000, "seconds": 5},
+    {"label": "视频跳转24秒", "scene": "video", "orientation": "landscape", "seekMs": 24000, "seconds": 5},
+    {"label": "切到系统设置", "action": "settings", "seconds": 8, "screenshot": true},
+    {"label": "返回影片", "scene": "video", "seconds": 10},
+    {"label": "切回桌面", "action": "home", "seconds": 5},
+    {"label": "返回动态图文", "scene": "feed", "seconds": 10},
+    {"label": "切换横屏复杂动态", "scene": "motion", "orientation": "landscape", "seconds": 8},
+    {"label": "切回竖屏复杂动态", "scene": "motion", "seconds": 8},
+    {"label": "再次切换横屏", "scene": "video", "orientation": "landscape", "seekMs": 19000, "seconds": 8},
+    {"label": "再次切回竖屏", "scene": "cuts", "seconds": 8, "screenshot": true},
+    {"label": "停止切换后恢复观察", "scene": "static", "seconds": 20, "screenshot": true}
+  ]
+}

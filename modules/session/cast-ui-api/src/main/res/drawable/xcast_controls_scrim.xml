@@ -1,0 +1,12 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:height="@dimen/xcast_controls_fade_height" android:gravity="top|fill_horizontal">
+        <shape>
+            <gradient android:angle="270" android:startColor="#00000000" android:endColor="#A3000000" />
+        </shape>
+    </item>
+    <item android:top="@dimen/xcast_controls_fade_height">
+        <shape>
+            <gradient android:angle="270" android:startColor="#A3000000" android:endColor="#B8000000" />
+        </shape>
+    </item>
+</layer-list>

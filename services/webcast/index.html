@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>Castora 网页投屏</title>
+</head>
+<body>
+<main data-stage="idle">
+  <header class="page-header">
+    <p class="brand">Castora <span>网页投屏</span></p>
+    <span id="connection-state" role="status">尚未连接</span>
+  </header>
+  <div class="page-title">
+    <h1>把内容放到大屏上</h1>
+    <p id="next-step">输入电视上的投屏码，连接后即可开始。</p>
+  </div>
+  <section class="cast-panel" aria-label="网页投屏">
+    <form id="pair-form">
+      <label for="code">电视首页的 8 位投屏码</label>
+      <div class="pair-row">
+        <input id="code" inputmode="numeric" autocomplete="off" pattern="[0-9]{4} ?[0-9]{4}" placeholder="0000 0000" required aria-describedby="hint">
+        <button id="pair" type="submit">连接</button>
+      </div>
+      <p id="hint" class="note">让电脑和电视连接同一网络。</p>
+    </form>
+    <div class="cast-controls">
+      <div class="quality-row">
+        <label for="quality">画质</label>
+        <select id="quality">
+          <option value="1080" selected>清晰 · 1080P</option>
+          <option value="720">流畅 · 720P</option>
+        </select>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="share" disabled>开始投屏</button>
+        <button id="stop" class="secondary" disabled hidden>断开连接</button>
+      </div>
+      <p class="note">在浏览器中选择要分享的内容，可同时分享声音。</p>
+      <label class="mute" hidden><input id="mute" type="checkbox" disabled> 静音</label>
+      <details id="diagnostics" hidden>
+        <summary>连接信息</summary>
+        <p id="stream-quality"></p>
+      </details>
+    </div>
+  </section>
+  <footer class="privacy">断开连接或关闭页面后，屏幕和声音分享即结束。</footer>
+</main>
+<script type="module" src="/src/web/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Castora Sender</string>
+    <string name="title">Castora</string>
+    <string name="stage">Screen and media audio sharing</string>
+    <string name="intro">Connect to the same network as your TV and open Castora on it. Select a TV, then start mirroring and approve screen sharing.</string>
+    <string name="refresh">Refresh devices</string>
+    <string name="searching">Searching for TVs…</string>
+    <string name="no_devices">No TVs found yet. Check that Castora receiving is enabled and both devices are on the same network, then refresh.</string>
+    <string name="no_network">Connect to Wi-Fi or Ethernet, or turn on this phone’s Wi-Fi hotspot.</string>
+    <string name="devices_count">Receivers found: %1$d. Tap to verify a connection.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="sender_disconnect_title">Disconnect device?</string>
+    <string name="sender_disconnect_message">Disconnect from %1$s? Any active cast on this device will stop.</string>
+    <string name="idle">No connection verified</string>
+    <string name="connecting">Connecting to %1$s…</string>
+    <string name="connected">Connected: %1$s</string>
+    <string name="negotiation_unavailable">This TV supports discovery only. Update the TV app to check media compatibility.</string>
+    <string name="receiver_busy">Too many connected devices. Disconnect a device and try again.</string>
+    <string name="no_common_media">No compatible hardware video settings were found for this orientation.</string>
+    <string name="media_selected">Compatible video: %6$s\n%1$d × %2$d · %3$d fps · %4$d kbps\n%5$s</string>
+    <string name="aac_candidate">Both devices support AAC-LC · 48 kHz · stereo.</string>
+    <string name="no_aac">No common AAC audio format; silent mirroring remains a candidate.</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="failed">Connection ended or failed. Check the receiver and network, then refresh and reconnect.</string>
+    <string name="permission">Local network permission is required to discover and connect to TVs. Tap Refresh to grant it.</string>
+    <string name="discovery_failed">Discovery is unavailable. Check the network and receiver, then tap Refresh to retry.</string>
+    <string name="device">%1$s\n%2$s:%3$d · %4$s</string>
+</resources>

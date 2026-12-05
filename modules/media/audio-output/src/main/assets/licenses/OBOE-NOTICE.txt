@@ -1,0 +1,6 @@
+Oboe 1.11.0
+Copyright The Android Open Source Project
+Source: https://github.com/google/oboe/tree/1.11.0
+Artifact: com.google.oboe:oboe:1.11.0 (Google Maven)
+Licensed under the Apache License, Version 2.0. See OBOE-LICENSE.txt.
+Used by the shared PCM output for realtime and WebRTC playback; no protocol code is linked into Oboe.

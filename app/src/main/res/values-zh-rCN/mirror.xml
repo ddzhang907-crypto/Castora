@@ -1,0 +1,28 @@
+<resources>
+    <string name="web_share">网页投屏</string>
+    <string name="web_pair_tip">在电脑浏览器打开此地址，输入投屏码，然后选择标签页、窗口或屏幕。</string>
+    <string name="wall_full">当前投屏位置已满。</string>
+    <string name="web_unavailable">暂时无法连接配对服务。</string>
+    <string name="web_home_code">网页投屏 · %1$s</string>
+    <string name="wall_expand">放大</string>
+    <string name="wall_grid">显示全部</string>
+    <string name="wall_listen">切换到此路声音</string>
+    <string name="wall_move">交换位置</string>
+    <string name="wall_control">操作发送端</string>
+    <string name="wall_end">结束投屏</string>
+    <string name="wall_end_source">结束来自 %1$s 的投屏？</string>
+    <string name="wall_fingerprints">请在发送端核对双方指纹。\n\n接收端   %1$s\n发送端   %2$s</string>
+    <string name="wall_allow">允许</string>
+    <string name="wall_leave_control">退出远程操作</string>
+    <string name="wall_main_audio">主音频</string>
+    <string name="guide_private">Castora 发送端</string>
+    <string name="guide_private_1">连接同一网络</string>
+    <string name="guide_private_1_body">让两台设备加入同一局域网，也可让发送设备加入本接收端的热点。</string>
+    <string name="guide_private_2">打开发送端</string>
+    <string name="guide_private_2_body">在 Android、Windows 或 Linux 上打开 Castora 发送端，在设备列表中查找接收端。</string>
+    <string name="guide_private_displays">可用接收端</string>
+    <string name="guide_private_3">选择接收设备</string>
+    <string name="guide_private_3_body">选择「%1$s」，选好要分享的屏幕，开始投屏。如果系统请求录屏权限，请确认要分享的内容后允许。</string>
+    <string name="guide_private_4">结束共享</string>
+    <string name="guide_private_4_body">在发送端停止共享，或在接收端选中这一路并结束投屏。其他投屏可以继续。</string>
+</resources>

@@ -1,0 +1,5 @@
+Castora Sender · Windows
+
+打开接收端，将电脑与接收设备连入同一局域网。选择接收设备和要共享的屏幕，点击开始投屏。也可以选择本地视频或图片进行投送。在任一端都可以结束共享。
+
+Connect both devices to the same local network. Select a receiver and a display to share. To send a local video or photo, choose it in the media view. Stop sharing from either device.

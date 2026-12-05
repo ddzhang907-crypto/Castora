@@ -26,7 +26,9 @@
 
 L2 的 `-Tests` 接受一个 JVM 模块内的 Gradle 测试类名、方法名或匹配表达式，省略时运行该模块的测试。两个协议模块的业务测试位于 C++ Host，选择它们会运行对应 CTest 并编译 Android 模块。L2 交互测试若需要安装新 APK，再运行 L1 构建应用。
 
-L4 先构建两个 C++ Host 并运行全部 CTest（Linux 启用 ASan/UBSan），再执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`。门禁检查 app、cast-core、cast-media 的 JUnit 报告各自含有非跳过测试，以及 APK 的 Native ABI 和 16 KB 对齐。L4 拒绝模块和测试过滤。CI 的 PR、main 推送和手动工作流显式运行 L4。支持分支保护时将 `android-check` 设为 main 合并必需检查，否则合并前人工核对其通过状态。CI 没有真实发送端，也没有发布权限。
+L4 执行 DLNA、AirPlay 和 PCM 音频缓冲的 CTest（Linux 启用 ASan/UBSan），构建两个 Android 应用，运行 Android/JVM 单元测试及 Lint，并核对每个含 JVM 测试的模块都有实际执行的 JUnit 用例。两个 APK 均检查 ABI 和 16 KB ZIP 对齐。所有项目自编译库和所有 64 位库均要求 16 KB ELF 对齐。32 位 NDK/WebRTC 预编译库按固定哈希核对。各 ABI 的平台要求见 [Android NDK 构建指南](https://android.googlesource.com/platform/ndk/+/HEAD/docs/BuildSystemMaintainers.md)。
+
+CI 对 PR、main 推送和手动工作流执行完整 Android 门禁。独立发送端和网页的构建、主机测试、浏览器测试由 `senders.yml` 运行。分支保护可用时，将 `android-check` 设为 main 合并必需检查。真实发送设备联调单独记录。
 
 修改代码或测试后直接增量重跑对应检查。只有排查缓存或复现明确要求重跑全部任务时才加 `-Fresh`（Gradle 使用 `--rerun-tasks --no-build-cache`）。保留旧入口 `.\scripts\verify.ps1 -Fresh`，等同于 L4 加 `-Fresh`。
 

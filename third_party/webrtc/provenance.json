@@ -1,0 +1,33 @@
+{
+  "source": "https://webrtc.googlesource.com/src",
+  "revision": "96cd2797660e56c0cdb7ae4946e9fc32d56ea7cf",
+  "depot_tools_revision": "500126d6e351e4f0834b70f71b454ce5c3733c54",
+  "abis": [
+    "armeabi-v7a",
+    "arm64-v8a",
+    "x86_64"
+  ],
+  "gn_args": [
+    "is_debug=false",
+    "rtc_include_tests=false",
+    "rtc_build_examples=false",
+    "rtc_use_h264=false",
+    "rtc_use_h265=false",
+    "default_min_sdk_version=24",
+    "symbol_level=0"
+  ],
+  "sdk_build_gn_sha256": "27a2bff22deeb067678d50bd16a324acc5ce182e84b4bfdff03a2944980b2919",
+  "packaging_script_sha256": "467694f4c312694ececa3a9cc1f0a4f55bdb970ecb7eabc0bd72bcfe39a80c4c",
+  "mirror_script_sha256": "e51865e31a34c6d4bf8a85be49f3e7f5896aee4ff76d93050924c66736d2622f",
+  "host": "Linux-6.5.0-44-generic-x86_64-with-glibc2.38",
+  "sha256": {
+    "libwebrtc.aar": "6eca7ba9e7c7d771f63e47fcd0575690816c7ee04f1b1a99f420f8f086ef3305",
+    "PATENTS": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+    "LICENSE.md": "2f736871651fb8714960f4a0660532482da3cc927c8310b236dab2cd4b72f698",
+    "LICENSE": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+    "AUTHORS": "6ee6a19f67231f876020b317b2bf4a4a2390aed560e7371f83425593d956f60e",
+    "jni/arm64-v8a/libjingle_peerconnection_so.so": "b8d9215632ca891c39b6409a9cb6d84c5d6b3b025e9ec47769f0920a849dad85",
+    "jni/x86_64/libjingle_peerconnection_so.so": "787dfb975ebe3405c4b03a27732c10ebbb919b1b3397223266b46bfd77ae226b",
+    "jni/armeabi-v7a/libjingle_peerconnection_so.so": "1ca9032de8b1e96a264c30c1bef3e9d35392a69804e66ccaa54f6b23200a7aa3"
+  }
+}

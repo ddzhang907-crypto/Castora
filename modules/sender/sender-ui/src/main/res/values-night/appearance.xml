@@ -1,0 +1,8 @@
+<resources>
+    <bool name="sender_light_bars">false</bool>
+    <color name="sender_surface_page">#131a24</color>
+    <color name="sender_surface_card">#202c3b</color>
+    <color name="sender_text_primary">#F1F5FA</color>
+    <color name="sender_text_secondary">#B0BCCD</color>
+    <color name="sender_accent">#A4C6F4</color>
+</resources>

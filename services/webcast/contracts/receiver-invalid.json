@@ -1,0 +1,10 @@
+[
+  {"version":"1","type":"error","requestId":"r","code":"BUSY"},
+  {"version":2,"type":"error","requestId":"r","code":"BUSY"},
+  {"version":1,"type":"error","requestId":"r","code":"INVENTED"},
+  {"version":1,"type":"paired","requestId":"r","sessionId":"s","generation":"1","token":"t"},
+  {"version":1,"type":"paired","requestId":"r","sessionId":"s","generation":0,"token":"t"},
+  {"version":1,"type":"paired","requestId":"r","sessionId":"s","generation":1,"token":"t","extra":"injected"},
+  {"version":1,"type":"ice","requestId":"r","sessionId":"s","generation":1,"token":"t","candidate":null,"sdpMid":null,"sdpMLineIndex":9},
+  {"version":1,"type":"registered","requestId":"r","receiverId":"tv","token":"t","code":"123","expiresAt":1000}
+]

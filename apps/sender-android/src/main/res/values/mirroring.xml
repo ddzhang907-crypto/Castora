@@ -1,0 +1,22 @@
+<resources>
+    <string name="target_bitrate">Target %.1f Mbps</string>
+    <string name="audio_hint">Only media and games that allow capture. The audio permission does not enable microphone capture.</string>
+    <string name="audio_permission_denied">Audio permission was declined. Screen sharing will continue without sound.</string>
+    <string name="mirroring_audio">Mirroring · %1$d × %2$d · Media audio enabled for apps that allow capture.</string>
+    <string name="start_mirror">Start mirroring</string>
+    <string name="stop_mirror">Stop mirroring</string>
+    <string name="mirror_preparing">Preparing screen sharing…</string>
+    <string name="mirroring">Mirroring · %1$d × %2$d · no audio. You can leave this page.</string>
+    <string name="mirror_stopped">Screen sharing stopped.</string>
+    <string name="mirror_failed">Screen sharing ended. Check the TV and network, then reconnect.</string>
+    <string name="mirror_permission_denied">Screen sharing was not approved. No screen content was sent.</string>
+    <string name="notification_channel">Screen sharing</string>
+    <string name="notification_casting">Your screen is being shared with your TV.</string>
+    <string name="overlay_enable">Enable floating controls</string>
+    <string name="overlay_enabled">Floating controls enabled · settings</string>
+    <string name="overlay_hint">Controls appear over other apps while casting. Keep background activity allowed in your phone settings.</string>
+    <string name="overlay_controls">Screen sharing controls</string>
+    <string name="overlay_return">Return to XCast</string>
+    <string name="overlay_mute">Turn media audio off</string>
+    <string name="overlay_unmute">Turn media audio on</string>
+</resources>

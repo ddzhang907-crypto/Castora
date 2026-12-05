@@ -35,7 +35,7 @@ class MainActivity : BaseActivity() {
     private var awaitingSettingsGrant = false
 
     private fun enableRequested() =
-        host.select(host.choice.value.protocols.ifEmpty { CastProtocol.entries.toSet() })
+        host.select(host.choice.value.protocols.ifEmpty { host.supported })
 
     private fun toggleReceiving(checked: Boolean) {
         when {
@@ -109,12 +109,27 @@ class MainActivity : BaseActivity() {
             val allowed by host.permission.collectAsStateWithLifecycle()
             val lan by host.hasLan.collectAsStateWithLifecycle(false)
             val network by home.network.collectAsStateWithLifecycle(NetworkLink.Unknown)
-            val item by host.playback.presentation.collectAsStateWithLifecycle()
+            val localMedia by host.playback.presentation.collectAsStateWithLifecycle()
+            val appleMedia by host.airPlayback.presentation.collectAsStateWithLifecycle()
+            val mirrors by host.mirrors.tiles.collectAsStateWithLifecycle()
+            val webGuide by host.mirrors.guide.collectAsStateWithLifecycle()
+            var showWeb by rememberSaveable { mutableStateOf(false) }
+            val sources = buildList {
+                localMedia?.let { add(WallSource(it.id, it.media.title.ifBlank { "DLNA" }, controller = host.playback, presentation = it)) }
+                appleMedia?.let { add(WallSource(it.id, it.media.title.ifBlank { "AirPlay" }, controller = host.airPlayback, presentation = it)) }
+                mirrors.forEach { tile ->
+                    val title = if (receiver.sessions.any { it.id == tile.id && it.protocol == CastProtocol.Webcast })
+                        getString(R.string.web_share) else tile.title
+                    add(WallSource(tile.id, title, mirror = tile))
+                }
+            }.sortedBy { s -> receiver.sessions.indexOfFirst { it.id == s.id } }
+            val item = localMedia ?: appleMedia
+            val player = if (localMedia != null) host.playback else host.airPlayback
             val scope = rememberCoroutineScope()
             val tv =
                 LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK ==
                     Configuration.UI_MODE_TYPE_TELEVISION
-            val homeLandscape = !tv && isFullscreen && page == HomePage.Home && item == null
+            val homeLandscape = !tv && isFullscreen && page == HomePage.Home && sources.isEmpty()
             LaunchedEffect(homeLandscape, tv) {
                 if (tv) return@LaunchedEffect
                 val orientation =
@@ -122,29 +137,30 @@ class MainActivity : BaseActivity() {
                     else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 if (requestedOrientation != orientation) requestedOrientation = orientation
             }
-            DisposableEffect(item?.id) {
-                window.decorView.keepScreenOn = item != null
+            DisposableEffect(sources.isNotEmpty()) {
+                window.decorView.keepScreenOn = sources.isNotEmpty()
                 onDispose { window.decorView.keepScreenOn = false }
             }
             CastoraFrame(tv, isFullscreen) {
                 val media = item
-                if (media != null)
+                if (sources.size > 1 || mirrors.isNotEmpty()) MirrorWall(sources, receiver, host, tv)
+                else if (media != null)
                     key(media.id) {
-                        val clock by host.playback.clock.collectAsStateWithLifecycle()
+                        val clock by player.clock.collectAsStateWithLifecycle()
                         val commands =
                             receiver.sessions.firstOrNull { it.id == media.id }?.commands.orEmpty()
                         PlaybackScreen(
                             media,
                             clock,
                             commands,
-                            host.playback,
+                            player,
                             tv,
                             { cmd, pos ->
                                 scope.launch {
                                     val result = host.receiver.control(media.id, cmd, pos)
                                     if (
                                         result != ControlResult.Accepted &&
-                                            host.playback.presentation.value?.id == media.id
+                                            player.presentation.value?.id == media.id
                                     )
                                         toast(R.string.cast_command_failed)
                                 }
@@ -177,7 +193,10 @@ class MainActivity : BaseActivity() {
                             if (checked && receiver.sessions.isNotEmpty()) confirmOff = true
                             else toggleReceiving(checked)
                         },
+                        webCode = if (webGuide.online && !webGuide.busy) webGuide.code else null,
+                        showWeb = { showWeb = true },
                     )
+                    if (showWeb) WebPairing(webGuide, tv) { showWeb = false }
                     if (confirmOff)
                         ConfirmCast(
                             getString(R.string.cast_disable_title),

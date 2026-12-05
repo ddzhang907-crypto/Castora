@@ -5,7 +5,7 @@
 ## 1. 架构目标与约束
 
 - 独立安装的 Android 接收端，API 24+，TV 优先并兼顾手机和平板；不依赖 Root、系统签名、系统定制、隐藏 API 或厂商接口作为运行前提。
-- 首版 DLNA + AirPlay、单路及多路同屏、局域网及适用的 Wi-Fi Direct。至少在验证通过的参考设备上支持两路独立会话；不承诺所有机型、协议组合或内容均可并发。Miracast 不在首版范围内。
+- 接收端整合 DLNA、AirPlay、XCast 兼容私有协议和网页投屏。目标网络包括局域网及适用的 Wi-Fi Direct。单路及两路同屏优先在参考设备上验证，各设备与协议组合需分别验证并发能力。Miracast 不在首版范围内。
 - 以接收与会话生命周期为核心，隔离协议、UI 和平台播放实现；协议与媒体类型不同，不强行共享底层管线。
 - 核心可测试、可诊断，未来能提取独立 SDK；首版不承诺对外 SDK API 稳定性，不为未确认需求制造抽象。
 - 仅采用权利清晰、可合法商用和分发的实现及依赖；不使用原雇主私有源码、内部资料或非公开密钥。AirPlay 的可行性和授权为独立验证事项，未通过不得作为已支持能力发布。
@@ -173,3 +173,12 @@ T001 已建立 `:app` 和纯 Kotlin/JVM 的 `:cast-core`。应用读取本机型
 - Foreground service types: https://developer.android.com/develop/background-work/services/fgs/service-types
 
 参考资料用于方案判断，不构成实际设备兼容、并发或 AirPlay 授权证据。
+
+
+## 私有协议与网页投屏
+
+Android 发送端独立安装，使用系统 MediaProjection 采集屏幕。Windows 与 Linux 共享 `native/xcast-sender` 的 C++20 协商、RTP、反馈及重传实现。Windows 的显示捕获、Android 的 Kotlin 传输、Linux 的桌面门户各自管理平台资源。Android 和 Windows 也可向 DLNA 播放设备投送本地文件。
+
+接收端的 `MirrorAdapter` 把每次协议启动映射为 Castora 的一个 Session，设备名仅供显示。会话独占媒体租约，Surface 可以随布局重新绑定。主音频由 Receiver 选择。布局支持一至九格，当前同时接纳上限为两路。接收端反控需要单路会话、发送端系统权限与配对同意。
+
+`services/webcast` 提供一次性配对码和 WebSocket 信令，浏览器与 Android 通过 WebRTC 传输媒体。发行构建通过 `-PcastoraWebOrigin=https://…` 指定本方服务。调试默认使用本机 8080 端口，可在所选手机上通过 ADB reverse 接通信令。网页后端和发送端分别构建，均无需外部源码目录。

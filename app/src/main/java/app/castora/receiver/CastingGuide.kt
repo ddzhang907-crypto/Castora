@@ -43,6 +43,14 @@ private enum class Sender(val steps: List<Step>) {
             Step(R.string.guide_media_4_title, R.string.guide_media_4_body),
         ),
     ),
+    Castora(
+        listOf(
+            Step(R.string.guide_private_1, R.string.guide_private_1_body),
+            Step(R.string.guide_private_2, R.string.guide_private_2_body),
+            Step(R.string.guide_private_3, R.string.guide_private_3_body),
+            Step(R.string.guide_private_4, R.string.guide_private_4_body),
+        ),
+    ),
 }
 
 private val questions =
@@ -59,8 +67,8 @@ internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
     var category by rememberSaveable { mutableIntStateOf(0) }
     var step by rememberSaveable { mutableIntStateOf(0) }
     var question by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = remember { List(3) { FocusRequester() } }
-    val source = if (category == 1) Sender.Media else Sender.Apple
+    val tabs = remember { List(4) { FocusRequester() } }
+    val source = Sender.entries.getOrElse(category) { Sender.Apple }
     val info = source.steps[step]
     val scroll = rememberScrollState()
     LaunchedEffect(step, category) { scroll.scrollTo(0) }
@@ -80,7 +88,7 @@ internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
         }
         val categories: @Composable () -> Unit = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                listOf(R.string.cast_apple, R.string.cast_apps, R.string.cast_faq).forEachIndexed {
+                listOf(R.string.cast_apple, R.string.cast_apps, R.string.guide_private, R.string.cast_faq).forEachIndexed {
                     index,
                     label ->
                     Pill(
@@ -169,7 +177,7 @@ internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
             }
             // Let the content set its own height. Only the spare space should flex on a tall screen.
             if (wide && !compact) Spacer(Modifier.weight(1f))
-            if (category == 2) {
+            if (category == 3) {
                 val reveal = remember { BringIntoViewRequester() }
                 var revealAnswer by remember { mutableStateOf(false) }
                 val answer: @Composable () -> Unit = {
@@ -256,7 +264,7 @@ internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
                 }
             }
             if (wide && !compact) Spacer(Modifier.weight(1f))
-            if (category != 2)
+            if (category != 3)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     repeat(4) { i ->
                         Box(
@@ -317,7 +325,14 @@ private fun GuideFigure(name: String, source: Sender, step: Int, modifier: Modif
                         color = Castora.secondary,
                     )
                 }
-            else -> GuideOutputMenu(name, source, step, Modifier.align(Alignment.Center).fillMaxWidth(.96f)
+            else -> if (source == Sender.Castora) {
+                Column(panel.background(Color.White, RoundedCornerShape(15.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Castora", style = Castora.text(18, true), color = Castora.ink)
+                    GuideMenuRow(if (step == 1) stringResource(R.string.guide_private_displays) else name, R.drawable.cast_tv, step != 3)
+                    if (step == 3) GuideMenuRow(stringResource(R.string.wall_end), R.drawable.cast_phone, true)
+                }
+            } else GuideOutputMenu(name, source, step, Modifier.align(Alignment.Center).fillMaxWidth(.96f)
                 .fillMaxHeight(.88f).padding(bottom = 8.dp))
         }
         Text(

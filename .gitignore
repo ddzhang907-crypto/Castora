@@ -34,3 +34,10 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local sender and signaling builds
+node_modules/
+services/webcast/dist/
+
+# Build entry points are maintained source files.
+!tools/build/

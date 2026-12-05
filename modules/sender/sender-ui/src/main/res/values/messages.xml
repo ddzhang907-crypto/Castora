@@ -1,0 +1,35 @@
+<resources>
+    <string name="sender_message_receiver_not_playing">The receiver did not start playback. Check the file format and try again.</string>
+    <string name="sender_message_seek_unsupported">The new receiver cannot seek. Playback started from the beginning.</string>
+    <string name="sender_message_pause_unsupported">The new receiver cannot pause. Playback has started.</string>
+    <string name="sender_message_cancelled">Casting preparation was cancelled.</string>
+    <string name="sender_message_replaced">The receiver is playing other content. This cast has ended.</string>
+    <string name="sender_message_retrying">Unable to get playback status. Retrying…</string>
+    <string name="sender_message_disconnected">Disconnected. Check your network and try again.</string>
+    <string name="sender_message_stop_unconfirmed">Local streaming stopped. The receiver has not confirmed stopping.</string>
+    <string name="sender_message_same_network">Connect to the same local network as your TV.</string>
+    <string name="sender_message_outside_network">The receiver is not on the current local network.</string>
+    <string name="sender_message_unsupported">The receiver does not support media casting.</string>
+    <string name="sender_message_missing_controls">The receiver lacks the required playback controls.</string>
+    <string name="sender_message_select_again">Please select the receiver again.</string>
+    <string name="sender_message_network_changed">The network has changed. Start casting again.</string>
+    <string name="sender_message_unsupported_action">The receiver does not support this action.</string>
+    <string name="sender_message_unplayable">The receiver cannot play this file.</string>
+    <string name="sender_message_outside_address">The receiver address is outside the current local network.</string>
+    <string name="sender_message_response_long">The receiver response is too large.</string>
+    <string name="sender_message_response_invalid">The receiver response is invalid.</string>
+    <string name="sender_message_unreadable">The file is no longer accessible. Select it again.</string>
+    <string name="sender_message_storage_full">Not enough storage space on your phone.</string>
+    <string name="sender_message_save_locally">Save this file to your phone before casting.</string>
+    <string name="sender_message_choose_local">Choose a file on your phone.</string>
+    <string name="sender_message_wrong_type">The file type does not match.</string>
+    <string name="sender_message_control_off">Remote control is off.</string>
+    <string name="sender_message_control_closed">Remote control has been turned off.</string>
+    <string name="sender_message_control_unavailable">System input permission is unavailable. Casting continues.</string>
+    <string name="sender_message_control_waiting">Remote control is allowed for this cast. Waiting for the receiver.</string>
+    <string name="sender_message_control_verify">First connection: verify and confirm the fingerprints on both devices.</string>
+    <string name="sender_message_control_active">The receiver is controlling this device. You can revoke access at any time.</string>
+    <string name="sender_message_control_disconnected">Remote control disconnected. Casting continues.</string>
+    <string name="sender_message_rejected">The receiver rejected the action (%1$s).</string>
+    <string name="sender_message_unknown">The action could not be completed. Check the receiver and network, then try again.</string>
+</resources>

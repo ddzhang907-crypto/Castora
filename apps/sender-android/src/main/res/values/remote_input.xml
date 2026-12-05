@@ -1,0 +1,5 @@
+<resources>
+    <string name="remote_allow">Allow control for this casting session</string>
+    <string name="remote_revoke">Revoke remote control</string>
+    <string name="remote_forget">Forget paired devices</string>
+</resources>

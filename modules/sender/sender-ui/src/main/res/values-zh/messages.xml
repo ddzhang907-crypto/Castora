@@ -1,0 +1,35 @@
+<resources>
+    <string name="sender_message_receiver_not_playing">接收端未开始播放，请检查文件格式后重试</string>
+    <string name="sender_message_seek_unsupported">新设备不支持进度跳转，已从头播放</string>
+    <string name="sender_message_pause_unsupported">新设备不支持暂停，已开始播放</string>
+    <string name="sender_message_cancelled">投屏准备已取消</string>
+    <string name="sender_message_replaced">接收端内容已被更换，本次投屏已结束</string>
+    <string name="sender_message_retrying">暂时无法获取播放状态</string>
+    <string name="sender_message_disconnected">连接已中断，请检查网络后重试</string>
+    <string name="sender_message_stop_unconfirmed">已停止本机供给，接收端未确认停止</string>
+    <string name="sender_message_same_network">请连接与电视相同的局域网</string>
+    <string name="sender_message_outside_network">设备不在当前局域网</string>
+    <string name="sender_message_unsupported">设备不支持媒体投屏</string>
+    <string name="sender_message_missing_controls">设备缺少必要的播放控制能力</string>
+    <string name="sender_message_select_again">请重新选择设备</string>
+    <string name="sender_message_network_changed">网络已变化，请重新投屏</string>
+    <string name="sender_message_unsupported_action">此设备不支持该操作</string>
+    <string name="sender_message_unplayable">设备无法播放此文件</string>
+    <string name="sender_message_outside_address">设备提供的地址不在当前局域网</string>
+    <string name="sender_message_response_long">设备响应过长</string>
+    <string name="sender_message_response_invalid">设备响应无效</string>
+    <string name="sender_message_unreadable">文件已不可读取，请重新选择</string>
+    <string name="sender_message_storage_full">手机可用空间不足</string>
+    <string name="sender_message_save_locally">该文件无法直接读取，请先保存到手机本地</string>
+    <string name="sender_message_choose_local">请选择手机中的文件</string>
+    <string name="sender_message_wrong_type">文件类型不匹配</string>
+    <string name="sender_message_control_off">反控未开启</string>
+    <string name="sender_message_control_closed">反控已关闭</string>
+    <string name="sender_message_control_unavailable">此设备不具备系统输入权限，投屏继续</string>
+    <string name="sender_message_control_waiting">已允许本次投屏反控，等待接收端</string>
+    <string name="sender_message_control_verify">首次反控：请在两端核对指纹并确认</string>
+    <string name="sender_message_control_active">接收端正在控制此设备 · 可随时撤销</string>
+    <string name="sender_message_control_disconnected">反控已断开，投屏继续</string>
+    <string name="sender_message_rejected">接收设备拒绝操作（%1$s）</string>
+    <string name="sender_message_unknown">操作未完成，请检查设备和网络后重试。</string>
+</resources>

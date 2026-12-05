@@ -1,0 +1,7 @@
+FROM ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential cmake ninja-build pkg-config python3 dpkg-dev file \
+    qt6-base-dev qt6-tools-dev qt6-l10n-tools libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    libglib2.0-dev libpulse-dev libx11-dev libxrandr-dev gstreamer1.0-plugins-ugly \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good && rm -rf /var/lib/apt/lists/*
+WORKDIR /src

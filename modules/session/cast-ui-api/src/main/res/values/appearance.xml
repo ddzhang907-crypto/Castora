@@ -1,0 +1,12 @@
+<resources>
+    <item name="xcast_theme_secondary" type="id" />
+    <color name="xcast_ui_color_surface_page">#131a24</color>
+    <color name="xcast_ui_color_surface_card">#202c3b</color>
+    <color name="xcast_ui_color_text_primary">#F1F5FA</color>
+    <color name="xcast_ui_color_text_secondary">#B0BCCD</color>
+    <color name="xcast_ui_color_accent">#A4C6F4</color>
+    <color name="xcast_switch_on_track">#AED7B8</color>
+    <color name="xcast_switch_thumb">#F0F0F2</color>
+    <color name="xcast_ui_color_focus_core">#F1F5FA</color>
+    <color name="xcast_ui_color_focus_halo">@color/xcast_ui_color_accent</color>
+</resources>

@@ -51,6 +51,14 @@ class PlaybackController(context: Context) {
     private var wantsPlay = false
     private var volume = 100
     private var muted = false
+    private var audioOwner: SessionId? = null
+    private var liveGain = 1f
+
+    fun selectAudio(owner: SessionId?) {
+        audioOwner = owner
+        exo?.volume = gain()
+        liveDecoder?.gain = if (current.value?.id == owner) liveGain else 0f
+    }
     private var liveDecoder: LiveDecoder? = null
     private val surfaceChanges = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) { liveDecoder?.surface = holder.surface }
@@ -77,7 +85,9 @@ class PlaybackController(context: Context) {
                 time.update { it.copy(phase = MediaPhase.Error) }
             }
         } })
+        liveGain = 1f
         liveDecoder = decoder
+        selectAudio(audioOwner)
         decoder.surface = surface?.holder?.surface
         object : LiveOutput {
             override val clock = this@PlaybackController.clock
@@ -89,7 +99,9 @@ class PlaybackController(context: Context) {
                 decoder.flush()
                 scope.launch { if (kind == ContentKind.Audio && current.value?.id == id) time.update { it.copy(phase = MediaPhase.Paused) } }
             }
-            override fun volume(gain: Float) { decoder.gain = gain.coerceIn(0f, 1f) }
+            override fun volume(gain: Float) { scope.launch {
+                if (current.value?.id == id) { liveGain = gain.coerceIn(0f, 1f); selectAudio(audioOwner) }
+            } }
             override fun metadata(title: String?, artist: String?, artwork: ByteArray?) {
                 scope.launch {
                     if (current.value?.id != id) return@launch
@@ -196,7 +208,7 @@ class PlaybackController(context: Context) {
         client?.dispatcher?.cancelAll(); client?.connectionPool?.evictAll(); client = null
         time.value = MediaClock(volume = volume, muted = muted)
     }
-    private fun gain() = if (muted) 0f else volume / 100f
+    private fun gain() = if (muted || current.value?.id != audioOwner) 0f else volume / 100f
     private fun preparePlayer(id: SessionId, http: OkHttpClient, media: UrlMedia) {
         val network = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
         val factory = media.resources?.let { SenderDataSource.factory(it, network) } ?: network

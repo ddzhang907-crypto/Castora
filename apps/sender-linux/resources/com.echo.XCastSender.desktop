@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Castora Sender
+Name[zh_CN]=Castora 投屏
+Comment=Share your Ubuntu screen and system audio with an Castora receiver
+Exec=castora-sender
+Icon=com.echo.XCastSender
+Terminal=false
+Categories=AudioVideo;Network;
+StartupNotify=true
+
+Name[zh]=Castora 发送端
+Comment[zh]=将屏幕和系统声音投屏到 Castora 接收端

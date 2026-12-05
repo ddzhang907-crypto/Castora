@@ -1,0 +1,30 @@
+<resources>
+    <string name="sender_device_list">设备列表</string>
+    <string name="sender_choose_from_list">请先在设备列表中选择一台设备。</string>
+    <string name="sender_device_connected">✓  已连接</string>
+    <string name="sender_device_done">完成</string>
+    <string name="sender_pick_photos">从图库选择</string>
+    <string name="sender_photos_empty">从图库或文件选择照片，按时间从新到旧排列</string>
+    <string name="sender_photos_loaded">最新照片在前 · 共 %1$d 张 · 长按多选</string>
+    <string name="sender_refresh_devices">重新搜索设备</string>
+    <string name="sender_searching_devices">正在搜索设备…</string>
+    <string name="sender_no_devices">暂未发现设备，请确认电视已开启接收，并连接同一网络</string>
+    <string name="sender_devices_found">已发现 %1$d 台设备</string>
+    <string name="sender_settings_title">设置与连接帮助</string>
+    <string name="sender_settings_hint">权限、屏幕镜像与连接信息</string>
+    <string name="sender_close_settings">关闭设置与连接帮助</string>
+    <string name="sender_close_dialog">关闭弹框</string>
+    <string name="sender_manage_permissions">管理应用权限</string>
+    <string name="sender_permissions_hint">查看和调整系统授权</string>
+    <string name="sender_mirror_settings">悬浮控制与镜像设置</string>
+    <string name="sender_mirror_settings_hint">屏幕共享与悬浮控制</string>
+    <string name="sender_connection_details">连接详情</string>
+    <string name="sender_connection_details_hint">查看已选设备的信息</string>
+    <string name="sender_connection_help">手机和接收设备需连接同一网络，并在接收设备上开启投屏。</string>
+    <string name="sender_details_hint">当前选择的接收设备</string>
+    <string name="sender_no_selected_device">尚未选择设备，可返回首页选择接收设备。</string>
+    <string name="sender_device_name">设备名称</string>
+    <string name="sender_device_address">网络地址</string>
+    <string name="sender_device_id">设备标识</string>
+    <string name="sender_back_to_settings">返回设置</string>
+</resources>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="sender_devices_empty_short">No devices found</string>
+    <string name="sender_choose_device_title">Choose a device</string>
+    <string name="sender_discovery_help">Open Castora on your TV.
+Connect both devices to the same network.</string>
+    <string name="sender_start_casting">Start casting</string>
+    <string name="sender_share_screen_hint">Share your phone screen</string>
+    <string name="sender_choose_content">Choose what to cast</string>
+    <string name="sender_selected_ready">Selected · tap to disconnect</string>
+    <string name="sender_connecting_inline">Connecting… · tap to cancel</string>
+    <string name="sender_casting_inline">Casting · tap to disconnect</string>
+    <string name="sender_stopping_inline">Disconnecting…</string>
+    <string name="sender_failed_inline">Could not connect · tap to retry</string>
+    <string name="sender_switch_device">Select this screen</string>
+    <string name="sender_available_device">Available</string>
+    <string name="sender_media_device">Photos, video and music</string>
+    <string name="sender_stop_direct">Stop casting</string>
+    <string name="sender_target_label">Casting to %1$s</string>
+    <string name="sender_network_help">Check that your TV is on and connected to the same network, then try again.</string>
+    <string name="sender_display_confirmed">TV is displaying your screen</string>
+    <string name="sender_wait_for_display">Waiting for TV to display your screen</string>
+</resources>

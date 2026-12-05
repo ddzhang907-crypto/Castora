@@ -1,0 +1,30 @@
+<resources>
+    <string name="sender_device_list">Device list</string>
+    <string name="sender_choose_from_list">Choose a device from the list first.</string>
+    <string name="sender_device_connected">✓  Connected</string>
+    <string name="sender_device_done">Done</string>
+    <string name="sender_pick_photos">Choose from gallery</string>
+    <string name="sender_photos_empty">Choose photos from your gallery or files. Newest photos appear first.</string>
+    <string name="sender_photos_loaded">Newest first · Photos: %1$d · Hold to select</string>
+    <string name="sender_refresh_devices">Refresh receivers</string>
+    <string name="sender_searching_devices">Searching for receivers…</string>
+    <string name="sender_no_devices">No receivers found. Enable casting on your TV and connect to the same network.</string>
+    <string name="sender_devices_found">Receivers found: %1$d</string>
+    <string name="sender_settings_title">Settings &amp; help</string>
+    <string name="sender_settings_hint">Permissions and connections</string>
+    <string name="sender_close_settings">Close settings and connection help</string>
+    <string name="sender_close_dialog">Close dialog</string>
+    <string name="sender_manage_permissions">App permissions</string>
+    <string name="sender_permissions_hint">Review and change system permissions</string>
+    <string name="sender_mirror_settings">Mirroring controls</string>
+    <string name="sender_mirror_settings_hint">Screen sharing and floating controls</string>
+    <string name="sender_connection_details">Connection details</string>
+    <string name="sender_connection_details_hint">View the selected receiver</string>
+    <string name="sender_connection_help">Use the same network and enable casting on the receiver.</string>
+    <string name="sender_details_hint">Selected receiver</string>
+    <string name="sender_no_selected_device">No receiver selected. Choose one on the home screen.</string>
+    <string name="sender_device_name">Device name</string>
+    <string name="sender_device_address">Network address</string>
+    <string name="sender_device_id">Device ID</string>
+    <string name="sender_back_to_settings">Back to settings</string>
+</resources>

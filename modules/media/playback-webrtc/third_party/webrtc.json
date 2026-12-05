@@ -1,0 +1,27 @@
+{
+  "source": "https://webrtc.googlesource.com/src",
+  "revision": "96cd2797660e56c0cdb7ae4946e9fc32d56ea7cf",
+  "depot_tools_revision": "500126d6e351e4f0834b70f71b454ce5c3733c54",
+  "artifact": "com.echo.thirdparty:webrtc:96cd2797660e-6eca7ba9e7c7",
+  "abis": [
+    "armeabi-v7a",
+    "arm64-v8a",
+    "x86_64"
+  ],
+  "minimum_api": 24,
+  "aar_sha256": "6eca7ba9e7c7d771f63e47fcd0575690816c7ee04f1b1a99f420f8f086ef3305",
+  "status": "Pinned upstream source with JNI packaging, per-receiver synchronization and external PCM output patches; device validation recorded separately",
+  "gn_args": [
+    "is_debug=false",
+    "rtc_include_tests=false",
+    "rtc_build_examples=false",
+    "rtc_use_h264=false",
+    "rtc_use_h265=false",
+    "default_min_sdk_version=24",
+    "symbol_level=0"
+  ],
+  "maven_version": "96cd2797660e-6eca7ba9e7c7",
+  "packaging_script_sha256": "467694f4c312694ececa3a9cc1f0a4f55bdb970ecb7eabc0bd72bcfe39a80c4c",
+  "sdk_build_gn_sha256": "27a2bff22deeb067678d50bd16a324acc5ce182e84b4bfdff03a2944980b2919",
+  "mirror_script_sha256": "e51865e31a34c6d4bf8a85be49f3e7f5896aee4ff76d93050924c66736d2622f"
+}

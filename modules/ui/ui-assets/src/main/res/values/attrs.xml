@@ -1,0 +1,6 @@
+<resources>
+    <declare-styleable name="xcast_VisualView">
+        <attr name="xcast_asset_role" format="string"/>
+    </declare-styleable>
+    <item name="xcast_asset_binding" type="id"/>
+</resources>

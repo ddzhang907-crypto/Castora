@@ -1,0 +1,9 @@
+// Configure the plugin already loaded by the owning build; do not load a second AGP.
+android {
+    compileSdk = 37
+    defaultConfig { minSdk = 24 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+}

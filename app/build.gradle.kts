@@ -1,9 +1,12 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
 
 android {
+    packaging.jniLibs.pickFirsts.add("**/libc++_shared.so")
     namespace = "app.castora.receiver"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
@@ -16,8 +19,17 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    val origin = providers.gradleProperty("castoraWebOrigin").orNull.orEmpty().trimEnd('/')
+    require(origin.isEmpty() || URI(origin).let {
+        it.scheme == "https" && it.host != null && it.rawUserInfo == null && it.path.isNullOrEmpty() &&
+            it.rawQuery == null && it.rawFragment == null
+    }) { "castoraWebOrigin must be an HTTPS origin" }
+    defaultConfig.buildConfigField("String", "WEB_ORIGIN", "\"" + origin + "\"")
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            if (origin.isEmpty()) buildConfigField("String", "WEB_ORIGIN", "\"http://127.0.0.1:8080\"")
+        }
     }
     androidResources {
         generateLocaleConfig = true
@@ -34,6 +46,15 @@ android {
 }
 
 dependencies {
+    implementation(project(":protocol-xcast"))
+    implementation(project(":protocol-webcast"))
+    implementation(project(":webcast-api"))
+    implementation(project(":cast-api"))
+    implementation(project(":cast-ui-api"))
+    implementation(project(":playback-realtime"))
+    implementation(project(":playback-webrtc"))
+    implementation(project(":common"))
+    implementation(project(":common-android"))
     implementation(project(":cast-core"))
     implementation(project(":protocol-dlna"))
     implementation(project(":protocol-airplay"))
@@ -46,6 +67,7 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.android.test.runner)
 }

@@ -1,0 +1,7 @@
+Apple Lossless Audio Codec decoder
+Source: https://github.com/macosforge/alac
+Commit: c38887c5c5e64a4b31108733bd79ca9b2496d987
+License: Apache License 2.0 (APPLE-ALAC-LICENSE.txt)
+XCast applies bounds checking and a restricted PCM16 stereo decoding contract in
+build-generated copies. See native/alac/patches/prepare_alac.py and the per-file
+SHA-256 manifest native/alac/third_party/sources.json in the XCast source tree.

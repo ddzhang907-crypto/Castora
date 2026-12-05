@@ -1,0 +1,146 @@
+{
+  "schema": 1,
+  "id": "sand",
+  "revision": 1,
+  "colors": {
+    "background": "#211e1a",
+    "surface": "#332d25",
+    "text": "#f9efdf",
+    "secondary": "#cbbcaa",
+    "accent": "#f5cd91"
+  },
+  "assets": {
+    "home_backdrop": {
+      "file": "home_backdrop.png"
+    },
+    "sender_backdrop": {
+      "file": "sender_backdrop.png"
+    },
+    "music_backdrop": {
+      "file": "music_backdrop.png"
+    },
+    "home_illustration": {
+      "file": "home_illustration.png"
+    },
+    "empty_media": {
+      "file": "empty_media.png"
+    },
+    "music_placeholder": {
+      "file": "music_placeholder.png"
+    },
+    "brand_receiver": {
+      "file": "brand_receiver.png"
+    },
+    "brand_sender": {
+      "file": "brand_sender.png"
+    },
+    "cast": {
+      "file": "icons/cast.png",
+      "tint": true
+    },
+    "display": {
+      "file": "icons/display.png",
+      "tint": true
+    },
+    "wifi": {
+      "file": "icons/wifi.png",
+      "tint": true
+    },
+    "settings": {
+      "file": "icons/settings.png",
+      "tint": true
+    },
+    "apple": {
+      "file": "icons/apple.png",
+      "tint": true
+    },
+    "film": {
+      "file": "icons/film.png",
+      "tint": true
+    },
+    "link": {
+      "file": "icons/link.png",
+      "tint": true
+    },
+    "globe": {
+      "file": "icons/globe.png",
+      "tint": true
+    },
+    "volume": {
+      "file": "icons/volume.png",
+      "tint": true
+    },
+    "mute": {
+      "file": "icons/mute.png",
+      "tint": true
+    },
+    "expand": {
+      "file": "icons/expand.png",
+      "tint": true
+    },
+    "grid": {
+      "file": "icons/grid.png",
+      "tint": true
+    },
+    "close": {
+      "file": "icons/close.png",
+      "tint": true
+    },
+    "play": {
+      "file": "icons/play.png",
+      "tint": true
+    },
+    "pause": {
+      "file": "icons/pause.png",
+      "tint": true
+    },
+    "music": {
+      "file": "icons/music.png",
+      "tint": true
+    },
+    "photo": {
+      "file": "icons/photo.png",
+      "tint": true
+    },
+    "arrow": {
+      "file": "icons/arrow.png",
+      "tint": true
+    },
+    "check": {
+      "file": "icons/check.png",
+      "tint": true
+    },
+    "alert": {
+      "file": "icons/alert.png",
+      "tint": true
+    },
+    "ethernet": {
+      "file": "icons/ethernet.png",
+      "tint": true
+    },
+    "previous": {
+      "file": "icons/previous.png",
+      "tint": true
+    },
+    "next": {
+      "file": "icons/next.png",
+      "tint": true
+    },
+    "stop": {
+      "file": "icons/stop.png",
+      "tint": true
+    },
+    "back": {
+      "file": "icons/back.png",
+      "tint": true
+    },
+    "search": {
+      "file": "icons/search.png",
+      "tint": true
+    },
+    "refresh": {
+      "file": "icons/refresh.png",
+      "tint": true
+    }
+  }
+}

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(xcast_audio_output LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(oboe REQUIRED CONFIG)
+add_library(xcast_audio_output_jni SHARED audio_output_jni.cpp)
+target_link_libraries(xcast_audio_output_jni PRIVATE oboe::oboe android log)
+target_link_options(xcast_audio_output_jni PRIVATE "-Wl,-z,max-page-size=16384")
+target_compile_options(xcast_audio_output_jni PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)

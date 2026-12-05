@@ -47,9 +47,13 @@ internal fun homeStatus(
     if (reception == Reception.Active || reception == Reception.Connecting) return HomeStatus.Busy
     val ready = selected.filter { protocols[it] == ListenerState.Listening }
     return when {
-        ready.size == 2 && reception == Reception.Ready -> HomeStatus.Ready
+        ready.size >= 2 && reception == Reception.Ready -> HomeStatus.Ready
         ready.size == 1 ->
-            if (ready.single() == CastProtocol.Dlna) HomeStatus.Dlna else HomeStatus.Air
+            when (ready.single()) {
+                CastProtocol.Dlna -> HomeStatus.Dlna
+                CastProtocol.AirPlay -> HomeStatus.Air
+                else -> HomeStatus.Ready
+            }
         selected.all { protocols[it] == ListenerState.Failed } -> HomeStatus.Failed
         else -> HomeStatus.Starting
     }
@@ -66,6 +70,8 @@ internal fun ReceiverHome(
     openNetwork: () -> Unit,
     checked: Boolean,
     toggle: () -> Unit,
+    webCode: String? = null,
+    showWeb: () -> Unit = {},
 ) {
     var origin by rememberSaveable { mutableStateOf("guide") }
     val alternateFocus = remember { FocusRequester() }
@@ -181,6 +187,9 @@ internal fun ReceiverHome(
                                 tail = R.drawable.cast_arrow,
                                 tv = tv,
                             )
+                            if (webCode != null) Pill(
+                                stringResource(R.string.web_home_code, webCode.chunked(4).joinToString(" ")),
+                                showWeb, small = true, tv = tv)
                             if (target != HomePage.Guide)
                                 Pill(
                                     stringResource(R.string.guide),
@@ -194,20 +203,17 @@ internal fun ReceiverHome(
                         }
                     }
                     if (wide) {
-                        Row(
-                            Modifier.fillMaxSize()
-                                .padding(bottom = if (height < 360.dp) 8.dp else 30.dp),
-                            horizontalArrangement = Arrangement.spacedBy(13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Column(Modifier.fillMaxSize().padding(bottom = if (height < 360.dp) 8.dp else 20.dp)) {
                             val compact = height < 380.dp
-                            Column(
-                                Modifier.weight(if (wideType) 1.26f else .87f)
-                                    .padding(vertical = if (compact) 2.dp else 8.dp)
+                            Row(
+                                Modifier.fillMaxWidth().weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
-                                    Modifier.weight(1f, fill = false)
+                                    Modifier.weight(if (wideType) 1.26f else .87f)
                                         .verticalScroll(rememberScrollState())
+                                        .padding(vertical = if (compact) 2.dp else 8.dp)
                                 ) {
                                     HomeIdentity(
                                         name,
@@ -217,12 +223,11 @@ internal fun ReceiverHome(
                                         compact = compact,
                                     )
                                 }
-                                if (!compact) Spacer(Modifier.height(19.dp))
-                                actions(Modifier.padding(4.dp))
+                                ReceiverArtwork(
+                                    Modifier.weight(if (wideType) .74f else 1.13f).fillMaxHeight()
+                                )
                             }
-                            ReceiverArtwork(
-                                Modifier.weight(if (wideType) .74f else 1.13f).fillMaxHeight()
-                            )
+                            actions(Modifier.fillMaxWidth().padding(4.dp))
                         }
                     } else {
                         val compact = height.value / LocalDensity.current.fontScale < 660

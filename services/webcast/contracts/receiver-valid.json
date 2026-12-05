@@ -1,0 +1,12 @@
+[
+  {"version":1,"type":"registered","requestId":"registered-1","receiverId":"receiver-fixture","token":"receiver-token-fixture-1234567890","code":"01234567","expiresAt":1800000300000},
+  {"version":1,"type":"registered","requestId":"busy-1","receiverId":"receiver-fixture","token":"receiver-token-fixture-1234567890","code":null,"expiresAt":null},
+  {"version":1,"type":"pair-request","requestId":"request-1","sessionId":"session-fixture","generation":1},
+  {"version":1,"type":"paired","requestId":"paired-1","sessionId":"session-fixture","generation":1,"token":"session-token-fixture-1234567890"},
+  {"version":1,"type":"offer","requestId":"offer-1","sessionId":"session-fixture","generation":1,"token":"session-token-fixture-1234567890","sdp":"v=0\r\n"},
+  {"version":1,"type":"ice","requestId":"ice-1","sessionId":"session-fixture","generation":1,"token":"session-token-fixture-1234567890","candidate":"candidate:1 1 udp 2122260223 192.168.1.10 50000 typ host","sdpMid":"0","sdpMLineIndex":0},
+  {"version":1,"type":"ice","requestId":"ice-end","sessionId":"session-fixture","generation":1,"token":"session-token-fixture-1234567890","candidate":null,"sdpMid":null,"sdpMLineIndex":null},
+  {"version":1,"type":"end","requestId":"end-1","sessionId":"session-fixture","generation":1,"token":"session-token-fixture-1234567890","reason":"user-ended"},
+  {"version":1,"type":"signal-offline","requestId":"offline-1","sessionId":"session-fixture","generation":1},
+  {"version":1,"type":"error","requestId":"error-1","code":"BUSY"}
+]

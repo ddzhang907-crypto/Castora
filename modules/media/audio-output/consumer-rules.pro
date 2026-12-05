@@ -1,0 +1,1 @@
+-keepclasseswithmembernames class com.echo.xcast.audio.OboeAudioSink { native <methods>; }

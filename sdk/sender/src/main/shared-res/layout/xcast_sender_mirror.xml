@@ -1,0 +1,17 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="24dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/xcast_sender_choose" android:textSize="24sp" />
+    <TextView android:id="@+id/xcast_sender_status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:accessibilityLiveRegion="polite" />
+    <Button android:id="@+id/xcast_sender_refresh" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:text="@string/xcast_sender_refresh" />
+    <ListView android:id="@+id/xcast_sender_devices" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:choiceMode="singleChoice" />
+    <Button android:id="@+id/xcast_sender_start" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:backgroundTint="#334E83" android:textColor="#FFFFFF"
+        android:text="@string/xcast_sender_start" />
+    <Button android:id="@+id/xcast_sender_stop" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="@string/xcast_sender_stop_mirror" />
+</LinearLayout>

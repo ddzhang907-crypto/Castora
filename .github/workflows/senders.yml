@@ -1,0 +1,40 @@
+name: Senders and web sharing
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['apps/sender-windows/**', 'apps/sender-linux/**', 'native/*-sender/**', 'native/opus/**', 'tests/fixtures/xcast/**', 'tests/integration/dlna/**', 'packaging/**', 'tools/build/**', 'tools/checks/**', 'services/webcast/**', '.github/workflows/senders.yml']
+  push:
+    branches: [main]
+    paths: ['apps/sender-windows/**', 'apps/sender-linux/**', 'native/*-sender/**', 'native/opus/**', 'tests/fixtures/xcast/**', 'tests/integration/dlna/**', 'packaging/**', 'tools/build/**', 'tools/checks/**', 'services/webcast/**', '.github/workflows/senders.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: ./tools/build/build_windows.ps1 -Configuration Release -Test -Package
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: bash tools/build/setup_linux_dev.sh
+      - run: bash tools/build/build_linux.sh --test --package
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: services/webcast
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/webcast/package-lock.json
+      - run: npm ci
+      - run: npm test && npm run build
+      - run: |
+          PUBLIC_ORIGIN=http://127.0.0.1:8080 npm start &
+          for i in {1..30}; do curl --silent --fail http://127.0.0.1:8080/ && break || sleep 1; done
+          npm run test:browser && npm run test:loopback

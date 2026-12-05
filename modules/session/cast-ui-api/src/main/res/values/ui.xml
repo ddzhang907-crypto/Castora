@@ -1,0 +1,29 @@
+<resources>
+    <color name="xcast_background">@color/xcast_ui_color_surface_page</color>
+    <color name="xcast_surface">@color/xcast_ui_color_surface_card</color>
+    <color name="xcast_text">@color/xcast_ui_color_text_primary</color>
+    <color name="xcast_secondary">@color/xcast_ui_color_text_secondary</color>
+    <color name="xcast_accent">@color/xcast_ui_color_accent</color>
+    <color name="xcast_error">#FFB4AB</color>
+    <color name="xcast_on_accent">@color/xcast_ui_color_surface_page</color>
+    <dimen name="xcast_tile_gap">4dp</dimen>
+    <dimen name="xcast_controls_fade_height">48dp</dimen>
+    <style name="xcast_XCastAction" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:layout_marginEnd">8dp</item>
+        <item name="android:background">@drawable/xcast_action_background</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:textColor">@color/xcast_action_text</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:drawablePadding">8dp</item>
+        <item name="android:drawableTint">@color/xcast_action_text</item>
+        <item name="android:focusable">true</item>
+    </style>
+</resources>

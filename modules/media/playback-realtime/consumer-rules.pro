@@ -1,0 +1,2 @@
+-keep class com.echo.xcast.realtime.AlacDecoder { native <methods>; }
+-keepclasseswithmembernames class com.echo.xcast.realtime.OpusDecoder { native <methods>; }

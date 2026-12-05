@@ -1,0 +1,8 @@
+// No Android plugin or SDK resolution in the independent JVM builds.
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+tasks.withType(Test).configureEach {
+    systemProperty 'xcast.repositoryRoot', rootProject.rootDir.toString()
+}

@@ -1,0 +1,9 @@
+{
+  "file": "oboe-1.11.0.aar",
+  "version": "1.11.0",
+  "sha256": "316f31ce92f07725a41556cb1ec0790b348e36b55791df9e5e44976e1f652c30",
+  "url": "https://dl.google.com/dl/android/maven2/com/google/oboe/oboe/1.11.0/oboe-1.11.0.aar",
+  "source": "https://github.com/google/oboe/tree/1.11.0",
+  "license": "Apache-2.0",
+  "role": "Playback-only PCM output, sample-rate conversion and Android audio device compatibility"
+}

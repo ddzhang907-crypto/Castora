@@ -1,0 +1,7 @@
+if(WIN32)
+    add_library(dlna_sender_windows STATIC src/wire.cpp src/control.cpp src/discovery.cpp)
+    target_include_directories(dlna_sender_windows PUBLIC include)
+    target_link_libraries(dlna_sender_windows PUBLIC media_sender_core PRIVATE sender_net_windows xmllite shlwapi ole32)
+    target_compile_definitions(dlna_sender_windows PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+    target_compile_options(dlna_sender_windows PRIVATE /W4 /utf-8 /permissive- /EHsc)
+endif()

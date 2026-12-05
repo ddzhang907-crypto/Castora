@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(xcast_udp LANGUAGES CXX)
+add_library(xcast_udp SHARED udp_ingress.cpp)
+target_link_options(xcast_udp PRIVATE "-Wl,-z,max-page-size=16384")
+target_compile_features(xcast_udp PRIVATE cxx_std_17)
+target_compile_options(xcast_udp PRIVATE -Wall -Wextra -Werror)

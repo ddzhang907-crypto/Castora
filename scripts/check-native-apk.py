@@ -1,11 +1,27 @@
-"""Check APK alignment of every native library and the release ABIs of the receiver."""
+"""Check native library alignment and supported ABIs for a Castora APK."""
+import argparse
+import hashlib
 from pathlib import Path
 import struct
-import sys
 import zipfile
 
-def verify(apk):
-    abis = {"libcastora_dlna_jni.so":set(), "libcastora_airplay_jni.so":set()}
+# Android uses 4 KB pages on 32-bit ABIs. Only these exact, externally built
+# runtimes use that alignment. Every library we link and every 64-bit ELF
+# keeps the 16 KB gate. ZIP offsets are checked independently for all ABIs.
+VENDOR_32BIT = {
+    ("armeabi-v7a", "libc++_shared.so"): "af383654daf4cf0829615460419a180f84edd9d8bf51aa0f81ed0db811bf8491",
+    ("x86", "libc++_shared.so"): "1b9fba4282c5a043994aa023c0a274b580534c5d72916cae7b42bec4e1a27d70",
+    ("armeabi-v7a", "libjingle_peerconnection_so.so"): "1ca9032de8b1e96a264c30c1bef3e9d35392a69804e66ccaa54f6b23200a7aa3",
+}
+
+def verify(apk, sender=False):
+    full = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
+    required = {name: full for name in ("libcastora_dlna_jni.so", "libcastora_airplay_jni.so",
+                                        "libxcast_udp.so", "libxcast_opus_jni.so", "libxcast_audio_output_jni.so", "liboboe.so")}
+    required["libjingle_peerconnection_so.so"] = full - {"x86"}
+    if sender:
+        required = {"libxcast_opus_jni.so": full - {"x86"}}
+    abis = {name: set() for name in required}
     with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
         for entry in archive.infolist():
             if not entry.filename.startswith("lib/") or not entry.filename.endswith(".so"):
@@ -28,10 +44,18 @@ def verify(apk):
                 header = phoff + size*i
                 if struct.unpack_from("<I",data,header)[0] == 1:
                     loads.append(struct.unpack_from("<Q" if is64 else "<I",data,header+(48 if is64 else 28))[0])
-            assert loads and min(loads) >= 16384, f"Unaligned ELF {entry.filename}: {loads}"
+            expected = 16384
+            if not is64 and (abi, name) in VENDOR_32BIT and min(loads, default=0) < expected:
+                assert hashlib.sha256(data).hexdigest() == VENDOR_32BIT[abi, name], f"Unreviewed vendor binary {entry.filename}"
+                expected = 4096
+            assert loads and min(loads) >= expected, f"Unaligned ELF {entry.filename}: {loads}"
             print(f"{abi}/{name} LOAD alignment {min(loads)}")
     for name,found in abis.items():
-        assert found == {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}, f"Missing ABI for {name}: {found}"
+        assert found == required[name], f"Missing ABI for {name}: {found}"
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--sender", action="store_true")
+    args = parser.parse_args()
+    verify(args.apk, args.sender)

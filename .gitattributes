@@ -6,3 +6,10 @@ native/third_party/tinyxml2/tinyxml2.* -text whitespace=-trailing-space,-space-b
 native/third_party/tinyxml2/LICENSE.txt -text
 # Preserve the approved prototype's original bytes, including mixed line endings.
 docs/design/T005-UI-R1/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+
+# These inputs are verified byte-for-byte before native assembly.
+native/opus/third_party/** -text -whitespace
+third_party/webrtc/**/*.aar binary
+third_party/webrtc/LICENSE.md -text -whitespace
+modules/media/playback-realtime/src/main/assets/licenses/APPLE-ALAC-LICENSE.txt -text -whitespace
+tools/lib/webcast/webrtc_mirror.py text eol=lf

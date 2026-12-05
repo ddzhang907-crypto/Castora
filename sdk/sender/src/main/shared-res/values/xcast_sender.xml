@@ -1,0 +1,22 @@
+<resources>
+    <string name="xcast_sender_target_bitrate">Target %.1f Mbps</string>
+    <string name="xcast_sender_mirroring_audio">Mirroring · %1$d × %2$d · Media audio enabled for apps that allow capture.</string>
+    <string name="xcast_sender_stop_mirror">Stop mirroring</string>
+    <string name="xcast_sender_mirror_preparing">Preparing screen sharing…</string>
+    <string name="xcast_sender_mirroring">Mirroring · %1$d × %2$d · no audio. You can leave this page.</string>
+    <string name="xcast_sender_mirror_stopped">Screen sharing stopped.</string>
+    <string name="xcast_sender_mirror_failed">Screen sharing ended. Check the TV and network, then reconnect.</string>
+    <string name="xcast_sender_notification_channel">Screen sharing</string>
+    <string name="xcast_sender_notification_casting">Your screen is being shared with your TV.</string>
+    <string name="xcast_sender_app_name">Castora Sender</string>
+    <string name="xcast_sender_receiver_busy">Too many connected devices. Disconnect a device and try again.</string>
+    <string name="xcast_sender_choose">Choose a screen</string>
+    <string name="xcast_sender_refresh">Refresh devices</string>
+    <string name="xcast_sender_start">Start casting</string>
+    <string name="xcast_sender_waiting">Waiting for the TV to display your screen</string>
+    <string name="xcast_sender_displaying">The TV is displaying your screen</string>
+    <string name="xcast_sender_permission">Tap Refresh devices to allow local network access</string>
+    <string name="xcast_sender_same_network">Open Castora on the TV and connect both devices to the same network</string>
+    <string name="xcast_sender_ready">Tap Start to choose what to share</string>
+    <string name="xcast_sender_select_hint">Select the TV name shown on its home screen</string>
+</resources>

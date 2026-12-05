@@ -1,0 +1,49 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/sender_surface_page" android:padding="24dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="64dp" android:gravity="center_vertical">
+        <Button android:id="@+id/home" style="@style/SenderButton" android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/sender_text_back" android:visibility="gone"/>
+        <androidx.compose.ui.platform.ComposeView android:id="@+id/heading" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"/>
+        <ImageButton android:id="@+id/settings" android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp" android:background="@null" android:contentDescription="@string/sender_settings_title"/>
+    </LinearLayout>
+    <Button android:id="@+id/selectedTarget" style="@style/SenderButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="start|center_vertical" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/entryScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="72dp" android:gravity="center_vertical">
+            <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView android:id="@+id/deviceTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="22sp" android:fontFamily="sans-serif-medium" android:text="@string/sender_choose_device_title" android:accessibilityHeading="true"/>
+                <TextView android:id="@+id/deviceStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textSize="14sp" android:textColor="@color/sender_text_secondary" android:accessibilityLiveRegion="polite"/>
+            </LinearLayout>
+            <ImageButton android:id="@+id/refreshDevices" android:layout_width="48dp" android:layout_height="48dp" android:padding="13dp" android:background="@null" android:contentDescription="@string/sender_refresh_devices"/>
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="12dp">
+            <com.echo.xcast.sender.ui.InlineDeviceList android:id="@+id/deviceList" android:layout_width="match_parent" android:layout_height="match_parent" android:contentDescription="@string/sender_device_list"/>
+            <LinearLayout android:id="@+id/emptyDevices" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center" android:gravity="center" android:orientation="vertical" android:padding="24dp">
+                <com.echo.xcast.ui.assets.ThemeAssetView android:layout_width="48dp" android:layout_height="48dp" app:xcast_asset_role="display"/>
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center" android:textSize="16sp" android:text="@string/sender_discovery_help"/>
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/libraryTools" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+        <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="52dp" android:singleLine="true" android:hint="@string/sender_text_search_media" android:textSize="16sp"/>
+        <Button android:id="@+id/pickPhotos" style="@style/SenderButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sender_pick_photos" android:visibility="gone"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/importFiles" style="@style/SenderButton" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="@string/sender_text_import_files"/>
+            <Button android:id="@+id/selected" style="@style/SenderButton" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="@string/sender_text_select"/>
+        </LinearLayout>
+    </LinearLayout>
+    <FrameLayout android:id="@+id/libraryBody" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:visibility="gone">
+        <GridView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent" android:numColumns="1" android:horizontalSpacing="8dp" android:verticalSpacing="8dp" android:clipToPadding="false" android:paddingTop="12dp"/>
+        <com.echo.xcast.ui.assets.ThemeAssetView android:id="@+id/emptyArtwork" android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="center" app:xcast_asset_role="photo" android:visibility="gone"/>
+    </FrameLayout>
+    <Button android:id="@+id/more" style="@style/SenderButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="@string/sender_text_load_more" android:visibility="gone"/>
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:paddingBottom="8dp" android:textSize="14sp" android:textColor="@color/sender_text_secondary" android:accessibilityLiveRegion="polite"/>
+    <Button android:id="@+id/mini" style="@style/SenderButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="64dp" android:gravity="start|center_vertical" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/entries" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <Button android:id="@+id/mirror" style="@style/SenderButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="@string/sender_start_casting"/>
+        <TextView android:id="@+id/actionHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:padding="8dp" android:textSize="13sp" android:text="@string/sender_share_screen_hint"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+            <Button android:id="@+id/photo" style="@style/SenderButton" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="72dp" android:layout_marginEnd="4dp" android:text="@string/sender_text_photos"/>
+            <Button android:id="@+id/video" style="@style/SenderButton" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="72dp" android:layout_marginHorizontal="4dp" android:text="@string/sender_text_video"/>
+            <Button android:id="@+id/music" style="@style/SenderButton" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="72dp" android:layout_marginStart="4dp" android:text="@string/sender_text_music"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
