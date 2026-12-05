@@ -24,7 +24,7 @@ class RealtimePlaybackFactory(
     private val diagnostics: DiagnosticsSink = DiagnosticsSink.NONE,
 ) : RenderFactory, SessionSurfaceFactory {
     internal val sessions = MutableStateFlow<Map<SessionId, RealtimeRenderSession>>(emptyMap())
-    internal fun invalidateContent(id: SessionId) { sessions.value[id]?.contentGeneration?.incrementAndGet() }
+    fun invalidateContent(id: SessionId) { sessions.value[id]?.contentGeneration?.incrementAndGet() }
     private val workers = AtomicInteger()
     private class Relay : PlaybackEventSink {
         var sink: PlaybackEventSink? = null

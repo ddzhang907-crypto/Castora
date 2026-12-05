@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('L1','L2','L3','L4')][string]$Level,
-    [ValidateSet('app','cast-core','cast-media','protocol-dlna','protocol-airplay','protocol-xcast','protocol-webcast','playback-realtime','playback-webrtc','sender-android','xcast-wire','webcast-api','sender-domain')][string[]]$Module,
+    [ValidateSet('app','cast-core','cast-media','protocol-dlna','protocol-airplay','protocol-xcast','protocol-webcast','playback-realtime','playback-webrtc','sender-android','xcast-wire','webcast-api','sender-domain','protocol-miracast','playback-miracast','miracast-sink','miracast-wire','media-ts','miracast-hdcp-api','miracast-hdcp-software')][string[]]$Module,
     [ValidateNotNullOrEmpty()][string]$Tests,
     [ValidateSet('Standard','System')][string]$Variant = 'Standard',
     [switch]$Fresh
@@ -23,7 +23,7 @@ foreach ($moduleScript in (Get-Item "$root/modules/*/*/build.gradle.kts","$root/
     $name = $moduleScript.Directory.Name
     if ((Test-Path (Join-Path $moduleScript.Directory.FullName 'src/test/java')) -or
         (Test-Path (Join-Path $moduleScript.Directory.FullName 'src/test/kotlin'))) {
-        $unitTasks[$name] = if ($name -in @('cast-api','common','xcast-wire','webcast-api','sender-domain')) { 'test' } else { 'testDebugUnitTest' }
+        $unitTasks[$name] = if ((Get-Content -Raw -LiteralPath $moduleScript.FullName) -match 'libs\.plugins\.kotlin\.jvm') { 'test' } else { 'testDebugUnitTest' }
         $modulePaths[$name] = $moduleScript.Directory.FullName
     }
 }

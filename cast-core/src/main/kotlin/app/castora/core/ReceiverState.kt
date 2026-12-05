@@ -2,7 +2,7 @@ package app.castora.core
 
 import java.util.UUID
 
-enum class CastProtocol { Dlna, AirPlay, XCast, Webcast }
+enum class CastProtocol { Dlna, AirPlay, XCast, Webcast, Miracast }
 enum class ReceiverPhase { Stopped, Running, Stopping }
 enum class ListenerState { Stopped, Starting, Listening, Failed }
 enum class SessionPhase { Connecting, Active, Closing }

@@ -7,6 +7,17 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReceiverTest {
+    @Test fun slowWirelessHandshakeKeepsItsSlotUntilTheProtocolBudgetExpires() = runTest {
+        withReceiver {
+            val slow = admit(TestSession(), request = offer().copy(connectTimeoutMs = 180_000))
+            advanceTimeBy(Receiver.CONNECT_TIMEOUT_MS + 1)
+            runCurrent()
+            assertEquals(SessionPhase.Connecting, state.sessions.single { it.id == slow }.phase)
+            advanceTimeBy(180_000 - Receiver.CONNECT_TIMEOUT_MS)
+            runCurrent()
+            assertEquals(EndReason.ConnectionTimedOut, state.lastEnded?.reason)
+        }
+    }
     @Test fun remoteControlsFollowTheActiveSessionsLatestCapabilityReport() = runTest {
         withReceiver {
             val music = TestSession()

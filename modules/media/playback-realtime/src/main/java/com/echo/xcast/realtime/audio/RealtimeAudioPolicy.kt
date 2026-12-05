@@ -3,7 +3,7 @@ package com.echo.xcast.realtime.audio
 import com.echo.xcast.api.MediaTrack
 
 /** Independent of protocol and Android codec selection; only the P4 mirror subset. */
-internal object RealtimeAudioPolicy {
+object RealtimeAudioPolicy {
     const val MAX_AU_BYTES = 64 * 1024
     // Shared arrival-to-output ceiling with native AirPlay and the PCM ring.
     // This is a capacity/expiry bound, not a fixed prebuffer or a PTS delay.

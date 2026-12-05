@@ -59,6 +59,7 @@ android {
         generateLocaleConfig = true
         localeFilters += setOf("en", "zh-rCN")
     }
+    sourceSets.getByName("androidTestSystem").assets.srcDir(rootProject.file("modules/media/media-ts/src/test/resources"))
     buildFeatures {
         compose = true
         buildConfig = true
@@ -81,6 +82,10 @@ androidComponents {
 }
 
 dependencies {
+    "systemImplementation"(project(":protocol-miracast"))
+    "systemImplementation"(project(":playback-miracast"))
+    "systemImplementation"(project(":miracast-hdcp-api"))
+    "systemImplementation"(project(":miracast-sink"))
     implementation(project(":protocol-xcast"))
     implementation(project(":protocol-webcast"))
     implementation(project(":webcast-api"))
@@ -105,4 +110,8 @@ dependencies {
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.android.test.runner)
+    "androidTestSystemImplementation"(project(":miracast-test-source"))
+    "androidTestSystemImplementation"(project(":miracast-wire"))
+    "androidTestSystemImplementation"(project(":media-ts"))
+    "androidTestSystemImplementation"(libs.androidx.test.core)
 }

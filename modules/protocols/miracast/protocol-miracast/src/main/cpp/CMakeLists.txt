@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(miracast_udp LANGUAGES CXX)
+add_library(miracast_udp SHARED rtp_ingress.cpp)
+target_compile_features(miracast_udp PRIVATE cxx_std_17)
+target_link_options(miracast_udp PRIVATE "-Wl,-z,max-page-size=16384")
+target_compile_options(miracast_udp PRIVATE -Wall -Wextra -Werror)

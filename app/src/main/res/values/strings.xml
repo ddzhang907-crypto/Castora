@@ -29,4 +29,16 @@
     <string name="play_end">End session</string>
     <string name="play_resume">Play</string>
     <string name="play_pause">Pause</string>
+    <string name="display_permission_needed">Allow nearby device access in system settings to receive wireless displays.</string>
+    <string name="display_name">Wireless display</string>
+    <string name="display_direct">Wi-Fi Direct</string>
+    <string name="display_wifi">Turn on Wi-Fi</string>
+    <string name="display_wifi_body">Turn on Wi-Fi on the sending device and this TV. Miracast uses a direct wireless connection.</string>
+    <string name="display_open">Open wireless display</string>
+    <string name="display_open_body">On a compatible Windows PC, press Windows + K. On a compatible Android device, open Wireless display or Cast in system settings.</string>
+    <string name="display_choose">Select this display</string>
+    <string name="display_choose_body">Choose %1$s from the list of wireless displays. Approve the connection if prompted.</string>
+    <string name="display_end">Disconnect</string>
+    <string name="display_end_body">Select Disconnect on the sending device, or end sharing on this TV.</string>
+    <string name="display_menu">Wireless displays</string>
 </resources>

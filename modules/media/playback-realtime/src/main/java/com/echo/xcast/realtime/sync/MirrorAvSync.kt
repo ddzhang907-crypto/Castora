@@ -5,7 +5,7 @@ import com.echo.xcast.api.*
 /** Session-owned source-clock mapping. Source PTS and output timestamps are mandatory.
  * Delays are per-sample bounded deadlines; callers continue servicing close and mode changes.
  * Arrival time alone is never accepted as a source timestamp. */
-internal class MirrorAvSync : MirrorPlaybackControl {
+class MirrorAvSync : MirrorPlaybackControl {
     private data class Anchor(val offsetUs: Long, val sampledUs: Long)
     private var audio: Anchor? = null
     private var video: Anchor? = null

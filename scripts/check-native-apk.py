@@ -19,10 +19,13 @@ def verify(apk, sender=False, variant=None):
     required = {name: full for name in ("libcastora_dlna_jni.so", "libcastora_airplay_jni.so",
                                         "libxcast_udp.so", "libxcast_opus_jni.so", "libxcast_audio_output_jni.so", "liboboe.so")}
     required["libjingle_peerconnection_so.so"] = full - {"x86"}
+    if variant == "system":
+        required["libmiracast_udp.so"] = full
     if sender:
         required = {"libxcast_opus_jni.so": full - {"x86"}}
     abis = {name: set() for name in required}
     with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
+        assert not any(name.endswith("/hdcp/identity.bin") for name in archive.namelist()), "Device identity packaged in APK"
         if variant == "standard":
             manifest = archive.read("AndroidManifest.xml")
             for permission in ("android.permission.CONFIGURE_WIFI_DISPLAY", "android.permission.NETWORK_SETTINGS"):
@@ -31,6 +34,10 @@ def verify(apk, sender=False, variant=None):
                 assert not name.endswith("/libmiracast_udp.so"), name
                 if name.endswith(".dex"):
                     assert b"Lcom/echo/xcast/miracast/" not in archive.read(name), name
+        elif variant == "system":
+            for name in archive.namelist():
+                if name.endswith(".dex"):
+                    assert b"Lcom/echo/xcast/miracast/source/" not in archive.read(name), "Test sender packaged in receiver"
         for entry in archive.infolist():
             if not entry.filename.startswith("lib/") or not entry.filename.endswith(".so"):
                 continue

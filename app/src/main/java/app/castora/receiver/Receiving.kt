@@ -53,6 +53,7 @@ internal class Receiving(private val app: Context) {
     private val permitted = MutableStateFlow(hasPermission())
     val permission = permitted.asStateFlow()
     val mirrors = MirrorReceiving(app, scope, identity.toString(), route)
+    private val nearby = MutableStateFlow(hasNearbyPermission())
     private val selection =
         MutableStateFlow(
             ReceiveChoice(
@@ -62,6 +63,7 @@ internal class Receiving(private val app: Context) {
                     val enabled = isNotEmpty()
                     if (prefs.getBoolean("mirror", enabled)) add(CastProtocol.XCast)
                     if (mirrors.web != null && prefs.getBoolean("webcast", enabled)) add(CastProtocol.Webcast)
+                    if (mirrors.display != null && prefs.getBoolean("miracast", enabled)) add(CastProtocol.Miracast)
                 }
             )
         )
@@ -71,11 +73,44 @@ internal class Receiving(private val app: Context) {
     val supported = buildSet {
         add(CastProtocol.Dlna); add(CastProtocol.AirPlay); add(CastProtocol.XCast)
         if (mirrors.web != null) add(CastProtocol.Webcast)
+        if (mirrors.display != null) add(CastProtocol.Miracast)
     }
-    @Volatile private var binding: DlnaBinding? = null
-    @Volatile private var airBinding: AirPlayBinding? = null
-    val receiver =
-        Receiver(listOf(DlnaAdapter(app) { binding }, AirPlayAdapter(app) { airBinding }) + mirrors.adapters, sessionLimit = MIRROR_LIMIT)
+    private fun lanListener(protocol: CastProtocol, create: (ReceiverNetwork) -> app.castora.core.ProtocolAdapter) =
+        object : app.castora.core.ProtocolAdapter {
+            override val protocol = protocol
+            override suspend fun listen(input: app.castora.core.ReceiverInput) {
+                combine(route, permitted) { network, allowed -> network.takeIf { allowed && it.lan != null } }
+                    .distinctUntilChanged().collectLatest { network ->
+                        input.interrupted()
+                        if (network != null) create(network).listen(input)
+                    }
+            }
+        }
+    val receiver = Receiver(buildList {
+        add(lanListener(CastProtocol.Dlna) { route ->
+            val lan = checkNotNull(route.lan)
+            val output = playback.bind(route.network, Inet4Address.getByName(lan.address) as Inet4Address, lan.prefix)
+            val binding = DlnaBinding(lan, app.deviceIdentity().deviceName ?: "Castora", identity, output)
+            DlnaAdapter(app) { binding }
+        })
+        add(lanListener(CastProtocol.AirPlay) { route ->
+            val lan = checkNotNull(route.lan)
+            val output = airPlayback.bind(route.network, Inet4Address.getByName(lan.address) as Inet4Address, lan.prefix)
+            val binding = AirPlayBinding(lan.address, lan.prefix, lan.wifi, app.deviceIdentity().deviceName ?: "Castora",
+                identity, output, airPlayback.live, skipYoutubeAds = prefs.getBoolean("youtube_ad_skip", false))
+            AirPlayAdapter(app) { binding }
+        })
+        mirrors.adapters.forEach { adapter -> add(lanListener(adapter.protocol) { adapter }) }
+        mirrors.display?.let { display -> add(object : app.castora.core.ProtocolAdapter {
+            override val protocol = CastProtocol.Miracast
+            override suspend fun listen(input: app.castora.core.ReceiverInput) {
+                nearby.collectLatest { allowed ->
+                    input.interrupted()
+                    if (allowed) display.adapter.listen(input)
+                }
+            }
+        }) }
+    }, sessionLimit = MIRROR_LIMIT)
     private var windows = 0
     private var background: Job? = null
 
@@ -88,34 +123,16 @@ internal class Receiving(private val app: Context) {
             }
         }
         scope.launch {
-            combine(visible, permitted, selection) { v, p, choice ->
-                    choice.takeIf { v && p && it.protocols.isNotEmpty() }
-                }
+            combine(visible, selection) { shown, choice -> choice.takeIf { shown && it.protocols.isNotEmpty() } }
                 .distinctUntilChanged()
-                .flatMapLatest { choice ->
-                    if (choice == null) flowOf(null)
-                    else route.map { route -> if (route.lan == null) null else route to choice }
-                }
-                .distinctUntilChanged()
-                .collectLatest { config ->
-                    if (config == null) return@collectLatest
-                    val (route, choice) = config
-                    val lan = checkNotNull(route.lan)
-                    val local = Inet4Address.getByName(lan.address) as Inet4Address
-                    val name = app.deviceIdentity().deviceName ?: "Castora"
-                    val output = playback.bind(route.network, local, lan.prefix)
-                    binding = DlnaBinding(lan, name, identity, output)
-                    airBinding =
-                        AirPlayBinding(lan.address, lan.prefix, lan.wifi, name, identity, airPlayback.bind(route.network, local, lan.prefix), airPlayback.live,
-                            skipYoutubeAds = prefs.getBoolean("youtube_ad_skip", false))
+                .collectLatest { choice ->
+                    if (choice == null) return@collectLatest
                     try {
                         receiver.start(choice.protocols)
                         awaitCancellation()
                     } finally {
                         withContext(NonCancellable) {
                             receiver.stop()
-                            binding = null
-                            airBinding = null
                         }
                     }
                 }
@@ -128,7 +145,9 @@ internal class Receiving(private val app: Context) {
 
     fun refreshPermission() {
         permitted.value = hasPermission()
+        nearby.value = hasNearbyPermission()
     }
+    fun hasNearbyPermission() = mirrors.display?.permission?.let { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } ?: true
 
     fun refreshNetwork() {
         refreshPermission()
@@ -141,6 +160,7 @@ internal class Receiving(private val app: Context) {
             putBoolean("airplay_video", CastProtocol.AirPlay in protocols)
             putBoolean("mirror", CastProtocol.XCast in protocols)
             putBoolean("webcast", CastProtocol.Webcast in protocols)
+            putBoolean("miracast", CastProtocol.Miracast in protocols)
         }
         selection.update { ReceiveChoice(protocols.toSet(), it.attempt + 1) }
         refreshPermission()

@@ -33,8 +33,15 @@ class MainActivity : BaseActivity() {
         }
     private var awaitingSettingsGrant = false
 
-    private fun enableRequested() =
+    private val requestNearby = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        host.refreshPermission()
+        if (!it) toast(R.string.display_permission_needed)
+    }
+
+    private fun enableRequested() {
         host.select(host.choice.value.protocols.ifEmpty { host.supported })
+        host.mirrors.display?.permission?.takeUnless { host.hasNearbyPermission() }?.let { requestNearby.launch(it) }
+    }
 
     private fun toggleReceiving(checked: Boolean) {
         when {
@@ -74,6 +81,7 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        host.refreshPermission()
         if (awaitingSettingsGrant) {
             awaitingSettingsGrant = false
             if (host.hasPermission()) enableRequested()
@@ -169,7 +177,7 @@ class MainActivity : BaseActivity() {
                             receiver.protocols,
                         )
                     val checked =
-                        choice.protocols.isNotEmpty() && allowed && status != HomeStatus.Failed
+                        choice.protocols.isNotEmpty() && (allowed || receiver.protocols[CastProtocol.Miracast] == ListenerState.Listening) && status != HomeStatus.Failed
                     var confirmOff by rememberSaveable { mutableStateOf(false) }
                     ReceiverHome(
                         device.deviceName ?: "Castora",
@@ -185,6 +193,7 @@ class MainActivity : BaseActivity() {
                             else toggleReceiving(checked)
                         },
                         webCode = if (webGuide.online && !webGuide.busy) webGuide.code else null,
+                        displayReady = receiver.protocols[CastProtocol.Miracast] == ListenerState.Listening,
                         showWeb = { showWeb = true },
                     )
                     if (showWeb) WebPairing(webGuide, tv) { showWeb = false }

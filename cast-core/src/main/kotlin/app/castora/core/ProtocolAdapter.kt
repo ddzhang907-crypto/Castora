@@ -41,8 +41,9 @@ data class SessionOffer(
     val content: ContentKind,
     val hasAudio: Boolean,
     val commands: Set<SessionCommand> = emptySet(),
+    val connectTimeoutMs: Long = Receiver.CONNECT_TIMEOUT_MS,
 ) {
-    init { require(key.isNotBlank()) }
+    init { require(key.isNotBlank() && connectTimeoutMs in 1..180_000L) }
 }
 
 sealed interface Admission {

@@ -29,4 +29,16 @@
     <string name="play_end">结束投屏</string>
     <string name="play_resume">播放</string>
     <string name="play_pause">暂停</string>
+    <string name="display_permission_needed">请在系统设置中允许附近设备权限，以接收无线显示。</string>
+    <string name="display_name">无线显示</string>
+    <string name="display_direct">Wi-Fi 直连</string>
+    <string name="display_wifi">打开无线网络</string>
+    <string name="display_wifi_body">在发送设备和电视上打开 Wi-Fi。Miracast 可以通过 Wi-Fi 直连建立连接。</string>
+    <string name="display_open">打开无线显示入口</string>
+    <string name="display_open_body">在支持的 Windows 电脑上按 Windows + K。在支持的 Android 设备上打开系统设置中的「无线显示」或「投屏」。</string>
+    <string name="display_choose">选择这台显示设备</string>
+    <string name="display_choose_body">在无线显示列表中选择「%1$s」。如果系统询问是否连接，请确认。</string>
+    <string name="display_end">结束共享</string>
+    <string name="display_end_body">在发送端选择断开连接，或在电视上结束投屏。</string>
+    <string name="display_menu">可用无线显示设备</string>
 </resources>

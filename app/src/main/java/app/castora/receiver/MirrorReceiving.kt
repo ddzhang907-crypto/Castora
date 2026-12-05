@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import app.castora.core.CastProtocol
 import app.castora.core.ReceiverState
+import com.echo.xcast.api.RenderCapacity
 import com.echo.xcast.common.android.AndroidLogSink
 import com.echo.xcast.common.android.LanEndpoint
 import com.echo.xcast.receiver.UdpXCastAdvertiser
@@ -39,6 +40,8 @@ internal class MirrorReceiving(app: Context, scope: CoroutineScope, identity: St
         }
     }
     private val name = app.deviceIdentity().deviceName ?: "Castora"
+    private val capacity = MutableStateFlow(RenderCapacity(MIRROR_LIMIT, MIRROR_LIMIT))
+    val display = platformDisplay(app, name, scope, capacity, focus)
     private val wire = XCastProtocolAdapter(scope, links, identity, name, UdpXCastAdvertiser(scope, bind, AndroidLogSink),
         AndroidLogSink, bind, inputContext = app)
     val remoteInput get() = wire.remoteInput
@@ -62,11 +65,14 @@ internal class MirrorReceiving(app: Context, scope: CoroutineScope, identity: St
         }
     }
     val adapters = listOfNotNull(localListener, browser)
-    val tiles = combine(local.tiles, browser?.tiles ?: flowOf(emptyList())) { a, b -> a + b }
+    val tiles = combine(local.tiles, browser?.tiles ?: flowOf(emptyList()), display?.adapter?.tiles ?: flowOf(emptyList())) { a, b, c -> a + b + c }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private var lastListeners = emptyMap<CastProtocol, app.castora.core.ListenerState>()
     fun update(state: ReceiverState) {
+        val used = state.sessions.size.coerceAtMost(MIRROR_LIMIT)
+        capacity.value = RenderCapacity(MIRROR_LIMIT, MIRROR_LIMIT, used, used)
+        display?.adapter?.audioOwner(state.mainAudio)
         wire.allowSingleSessionInput(state.sessions.singleOrNull()?.protocol == CastProtocol.XCast)
         if (BuildConfig.DEBUG && state.protocols != lastListeners) {
             lastListeners = state.protocols

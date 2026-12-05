@@ -37,7 +37,7 @@ class Receiver(
     }
 
     private inner class Entry(
-        val run: Run, val key: String, var session: Session, val transport: ProtocolSession,
+        val run: Run, val key: String, var session: Session, val transport: ProtocolSession, val connectTimeoutMs: Long,
     ) {
         val id = session.id
         val work = SupervisorJob(run.job)
@@ -137,7 +137,7 @@ class Receiver(
                 if (entries.size + run.unreleasedSlots >= sessionLimit) return Admission.Denied.AtCapacity
                 val id = SessionId(UUID.randomUUID())
                 val commands = Collections.unmodifiableSet(offer.commands.toMutableSet())
-                val entry = Entry(run, offer.key, Session(id, protocol, offer.content, offer.hasAudio, commands), transport)
+                val entry = Entry(run, offer.key, Session(id, protocol, offer.content, offer.hasAudio, commands), transport, offer.connectTimeoutMs)
                 val worker = entry.scope.launch(start = CoroutineStart.LAZY) { runSession(entry) }
                 entries[id] = entry
                 publish()
@@ -153,7 +153,7 @@ class Receiver(
         val reason = try {
             coroutineScope {
                 val deadline = launch {
-                    if (withTimeoutOrNull(CONNECT_TIMEOUT_MS) { entry.connected.await() } == null) {
+                    if (withTimeoutOrNull(entry.connectTimeoutMs) { entry.connected.await() } == null) {
                         finish(entry, EndReason.ConnectionTimedOut)
                     }
                 }

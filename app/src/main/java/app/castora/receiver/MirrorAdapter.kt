@@ -49,7 +49,7 @@ internal class MirrorAdapter(
         try {
             wire.start(sink)
             requireNotNull(wire.receiverState).collect { state ->
-                if (state == ReceiverState.LISTENING) input.ready() else input.interrupted()
+                if (state == ReceiverState.LISTENING) { input.ready(); publish() } else input.interrupted()
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
@@ -66,7 +66,9 @@ internal class MirrorAdapter(
         if (command is CastCommand.BeginStartup) {
             if (sources.containsKey(context.source)) return reject(RejectReason.BUSY)
             val stream = Stream(context)
-            val admission = input.admit(SessionOffer(context.source.value, ContentKind.Mirroring, true), stream)
+            val offer = SessionOffer(context.source.value, ContentKind.Mirroring, true)
+            val timeout = command.request.timeoutPolicy?.totalTimeoutMs
+            val admission = input.admit(if (timeout == null) offer else offer.copy(connectTimeoutMs = timeout.coerceIn(1, 180_000)), stream)
             if (admission !is Admission.Accepted) return reject(if (admission == Admission.Denied.AtCapacity) RejectReason.BUSY else RejectReason.NOT_RUNNING)
             stream.admission = admission
             sources[context.source] = stream
@@ -87,7 +89,9 @@ internal class MirrorAdapter(
                     return reject(RejectReason.FAILED)
                 } finally { stream.opening = false }
             }
-            CastCommand.EndSession, is CastCommand.AbortStartup -> { stream.peerEnded = true; stream.done.complete(Unit) }
+            is CastCommand.ObserveProtocol -> stream.observe(command)
+            CastCommand.EndSession -> { stream.peerEnded = true; stream.done.complete(Unit) }
+            is CastCommand.AbortStartup -> { stream.peerEnded = true; stream.done.completeExceptionally(IllegalStateException(command.detail)) }
             is CastCommand.StartupProgress -> Unit
             else -> return reject(RejectReason.UNSUPPORTED)
         }
@@ -96,7 +100,8 @@ internal class MirrorAdapter(
 
     private fun publish() {
         val sessions = sources.values.mapNotNull { it.snapshot }.associateBy { it.id }
-        wire.publish(CastSnapshot(running = true, sessions = sessions, audioOwnerSessionId = primary?.let { RenderId(it.value.toString()) }))
+        wire.publish(CastSnapshot(running = true, protocols = mapOf(wire.id to (wire.receiverState?.value ?: ReceiverState.STARTING)),
+            sessions = sessions, audioOwnerSessionId = primary?.let { RenderId(it.value.toString()) }))
         visible.value = sources.values.mapNotNull { s -> s.snapshot?.let { MirrorTile(s.admission.id, it.id, it.media.title, surfaces) } }
     }
 
@@ -112,6 +117,17 @@ internal class MirrorAdapter(
 
         override suspend fun run(events: SessionEvents) { channel.complete(events); done.await() }
         override suspend fun control(command: SessionCommand, positionMs: Long?) = false
+
+        suspend fun observe(command: CastCommand.ObserveProtocol) {
+            val current = snapshot ?: return
+            val observation = command.observation
+            if (command.mediaVersion != current.mediaVersion || observation.revision <= (current.protocolPlayback?.revision ?: -1)) return
+            snapshot = current.copy(protocolPlayback = observation)
+            if (observation.playback == PlaybackState.PAUSED) channel.await().report(++sequence, SessionEvent.Playback(CorePlayback.Paused))
+            if (observation.playback == PlaybackState.PLAYING && current.presentation == PresentationState.PRESENTING)
+                channel.await().report(++sequence, SessionEvent.Playback(CorePlayback.Playing))
+            publish()
+        }
 
         suspend fun load(media: MediaItem) {
             val id = RenderId(admission.id.value.toString())

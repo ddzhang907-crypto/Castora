@@ -4,11 +4,11 @@ import com.echo.xcast.api.SampleInfo
 import com.echo.xcast.api.SampleStreamLease
 
 /** Internal to the TS backend; native AirPlay leases do not implement this diagnostic hook. */
-internal interface VideoDiagnosticLease : SampleStreamLease {
+interface VideoDiagnosticLease : SampleStreamLease {
     val videoDiagnostics: VideoStartupDiagnostics?
 }
 
-internal class VideoStartupDiagnostics(
+class VideoStartupDiagnostics(
     private val track: Long,
     private val nowUs: () -> Long,
     private val diagnostic: (String) -> Unit,

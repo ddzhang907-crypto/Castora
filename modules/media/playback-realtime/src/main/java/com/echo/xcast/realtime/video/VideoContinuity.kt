@@ -4,7 +4,7 @@ import com.echo.xcast.api.MediaTrack
 import com.echo.xcast.api.SampleInfo
 
 /** Decoder dependency boundary. Never feed a P frame into a fresh or discontinuous decoder. */
-internal class VideoContinuity {
+class VideoContinuity {
     private var track: MediaTrack? = null
     private var epoch = 0L
     private var waitingForKey = true

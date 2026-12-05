@@ -1,7 +1,7 @@
 package com.echo.xcast.realtime.diagnostics
 
 /** Bounded rolling samples; only the rate-limited diagnostic snapshot allocates/sorts. */
-internal class LatencyWindow(private val capacity: Int = 512) {
+class LatencyWindow(private val capacity: Int = 512) {
     private val samples = LongArray(capacity)
     private var cursor = 0
     private var size = 0

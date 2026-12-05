@@ -41,9 +41,10 @@ internal fun homeStatus(
     reception: Reception,
     protocols: Map<CastProtocol, ListenerState>,
 ): HomeStatus {
-    if (!permitted) return HomeStatus.Permission
+    val direct = protocols[CastProtocol.Miracast] == ListenerState.Listening
+    if (!permitted && !direct) return HomeStatus.Permission
     if (selected.isEmpty()) return HomeStatus.Off
-    if (!lan) return HomeStatus.Network
+    if (!lan && !direct) return HomeStatus.Network
     if (reception == Reception.Active || reception == Reception.Connecting) return HomeStatus.Busy
     val ready = selected.filter { protocols[it] == ListenerState.Listening }
     return when {
@@ -71,6 +72,7 @@ internal fun ReceiverHome(
     checked: Boolean,
     toggle: () -> Unit,
     webCode: String? = null,
+    displayReady: Boolean = false,
     showWeb: () -> Unit = {},
 ) {
     var origin by rememberSaveable { mutableStateOf("guide") }
@@ -145,7 +147,7 @@ internal fun ReceiverHome(
             }
             when (page) {
                 HomePage.Settings -> ReceiverSettings(status, checked, toggle, tv)
-                HomePage.Guide -> CastingGuide(name, tv, back)
+                HomePage.Guide -> CastingGuide(name, tv, back, displayReady)
                 HomePage.Home -> {
                     val connect = {
                         origin = "network"

@@ -51,6 +51,12 @@ private enum class Sender(val steps: List<Step>) {
             Step(R.string.guide_private_4, R.string.guide_private_4_body),
         ),
     ),
+    Wireless(listOf(
+        Step(R.string.display_wifi, R.string.display_wifi_body),
+        Step(R.string.display_open, R.string.display_open_body),
+        Step(R.string.display_choose, R.string.display_choose_body),
+        Step(R.string.display_end, R.string.display_end_body),
+    )),
 }
 
 private val questions =
@@ -63,12 +69,13 @@ private val questions =
     )
 
 @Composable
-internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
+internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit, displayReady: Boolean = false) {
     var category by rememberSaveable { mutableIntStateOf(0) }
     var step by rememberSaveable { mutableIntStateOf(0) }
     var question by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = remember { List(4) { FocusRequester() } }
-    val source = Sender.entries.getOrElse(category) { Sender.Apple }
+    val tabs = remember { List(5) { FocusRequester() } }
+    LaunchedEffect(displayReady) { if (!displayReady && category == 4) { category = 0; step = 0 } }
+    val source = if (category == 4) Sender.Wireless else Sender.entries.getOrElse(category.coerceAtMost(2)) { Sender.Apple }
     val info = source.steps[step]
     val scroll = rememberScrollState()
     LaunchedEffect(step, category) { scroll.scrollTo(0) }
@@ -88,7 +95,8 @@ internal fun CastingGuide(device: String, tv: Boolean, done: () -> Unit) {
         }
         val categories: @Composable () -> Unit = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                listOf(R.string.cast_apple, R.string.cast_apps, R.string.guide_private, R.string.cast_faq).forEachIndexed {
+                (listOf(R.string.cast_apple, R.string.cast_apps, R.string.guide_private, R.string.cast_faq) +
+                    listOfNotNull(R.string.display_name.takeIf { displayReady })).forEachIndexed {
                     index,
                     label ->
                     Pill(
@@ -320,15 +328,15 @@ private fun GuideFigure(name: String, source: Sender, step: Int, modifier: Modif
                             }
                     }
                     Text(
-                        stringResource(R.string.cast_localnet),
+                        stringResource(if (source == Sender.Wireless) R.string.display_direct else R.string.cast_localnet),
                         style = Castora.text(15, true),
                         color = Castora.secondary,
                     )
                 }
-            else -> if (source == Sender.Castora) {
+            else -> if (source == Sender.Castora || source == Sender.Wireless) {
                 Column(panel.background(Color.White, RoundedCornerShape(15.dp)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Castora", style = Castora.text(18, true), color = Castora.ink)
+                    Text(if (source == Sender.Wireless) stringResource(R.string.display_menu) else "Castora", style = Castora.text(18, true), color = Castora.ink)
                     GuideMenuRow(if (step == 1) stringResource(R.string.guide_private_displays) else name, R.drawable.cast_tv, step != 3)
                     if (step == 3) GuideMenuRow(stringResource(R.string.wall_end), R.drawable.cast_phone, true)
                 }
