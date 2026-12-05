@@ -2,7 +2,16 @@ package app.castora.core
 
 import kotlinx.coroutines.flow.StateFlow
 
-data class UrlMedia(val uri: String, val mime: String, val title: String, val artist: String, val kind: ContentKind)
+/** Supplies sender-owned HLS resources on the player's loader thread. close() cancels outstanding reads. */
+interface SenderResources : AutoCloseable {
+    fun read(uri: String, position: Long, length: Long): ByteArray
+    companion object {
+        fun handles(uri: String) = uri.startsWith("mlhls://") || uri.startsWith("nfhls://")
+    }
+}
+
+data class UrlMedia(val uri: String, val mime: String, val title: String, val artist: String, val kind: ContentKind,
+                    val resources: SenderResources? = null)
 enum class MediaPhase { Empty, Stopped, Buffering, Playing, Paused, Error, Ended }
 data class MediaClock(
     val phase: MediaPhase = MediaPhase.Empty, val durationMs: Long = -1, val positionMs: Long = 0,

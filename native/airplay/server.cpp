@@ -206,7 +206,7 @@ struct Server::Impl {
             second = true;
         }
     }
-    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
+    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
         if (!c.out.empty())
             return;
         if (!c.reverseKey.empty()) {
@@ -226,14 +226,16 @@ struct Server::Impl {
                 c.deadline = Time::now() + 180s;
             }
             if (!c.awaitAck) {
-                auto event = control->event(c.reverseKey);
-                if (!event.empty() && event != c.last) {
+                auto event = control->resourceEvent(c.reverseKey,resources);
+                const bool resource=!event.empty();
+                if(!resource)event=control->event(c.reverseKey);
+                if (!event.empty() && (resource || event != c.last)) {
                     auto sep = c.reverseKey.find('|');
                     auto sid = c.reverseKey.substr(sep + 1);
-                    c.out = "POST /event HTTP/1.1\r\nContent-Type: text/x-apple-plist+xml\r\n" +
+                    c.out = std::string("POST /event HTTP/1.1\r\nContent-Type: ") + (resource?"application/x-apple-binary-plist":"text/x-apple-plist+xml") + "\r\n" +
                             (sid.empty() ? "" : "X-Apple-Session-ID: " + sid + "\r\n") +
                             "Content-Length: " + std::to_string(event.size()) + "\r\n\r\n" + event;
-                    c.last = event;
+                    if(!resource)c.last = event;
                     c.awaitAck = true;
                     c.ackAt = Time::now() + 5s;
                 }
@@ -279,7 +281,7 @@ struct Server::Impl {
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")) {
                 r = transport.request(req, c.fd.s, c.peer,live);
             } else {
-                r = mismatch ? Reply{400} : control->serve(req, c.peer, b);
+                r = mismatch ? Reply{400} : control->serve(req, c.peer, b,resources);
             }
             const char *stage = nullptr;
             if (req.path == "/pair-setup") stage = "identity";
@@ -310,7 +312,7 @@ struct Server::Impl {
         c.sent = 0;
         c.deadline = Time::now() + (c.reverseKey.empty() ? 30s : 180s);
     }
-    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
+    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
         dns();
         if (Time::now() >= mediaTick) {
             control->tick(b);
@@ -324,7 +326,7 @@ struct Server::Impl {
         FD_SET(udp.s, &reads);
         transport.watch(reads,top);
         for (auto &c : clients) {
-            process(c, b, crypto, trace,live);
+            process(c, b, crypto, trace,live,resources);
             top = std::max(top, c.fd.s);
             if (c.out.empty())
                 FD_SET(c.fd.s, &reads);
@@ -342,7 +344,7 @@ struct Server::Impl {
         transport.poll(live);
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
-            bool done = now >= c.deadline || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
+            bool done = (now >= c.deadline && !(transport.owns(c.fd.s) && c.in.empty())) || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
             if (!done && FD_ISSET(c.fd.s, &reads)) {
                 char buf[8192];
                 int count = recv(c.fd.s, buf, sizeof(buf), 0);
@@ -350,10 +352,10 @@ struct Server::Impl {
                     done = count == 0 || !again();
                 else {
                     c.in.append(buf, count);
-                    if (c.in.size() > 8192 + 65536 + 8192)
+                    if (c.in.size() > 8192 + 2 * 1024 * 1024 + 8192)
                         done = true;
                     else
-                        process(c, b, crypto, trace,live);
+                        process(c, b, crypto, trace,live,resources);
                 }
             } else if (!done && FD_ISSET(c.fd.s, &writes)) {
                 int sent =
@@ -387,7 +389,7 @@ Server::Server(const std::string &ip, int prefix, std::string name, const std::s
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }
-void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
-    impl_->pump(b, timeout, crypto, trace,live);
+void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
+    impl_->pump(b, timeout, crypto, trace,live,resources);
 }
 } // namespace castora::airplay

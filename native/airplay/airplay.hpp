@@ -50,7 +50,8 @@ int read_request(const std::string &, Request &, size_t &consumed);
 struct Selection {
     std::string url;
     double start = 0;
-    std::string session;
+    std::string session, item;
+    bool seconds = false;
 };
 std::optional<Selection> selection(const Request &);
 struct Reply {
@@ -70,6 +71,14 @@ struct LiveBackend {
     std::function<bool()> active;
     std::function<void()> stop, flush;
 };
+struct ResourceRead {
+    uint64_t id;
+    std::string uri, range;
+};
+struct ResourceBackend {
+    std::function<std::optional<ResourceRead>()> take;
+    std::function<int(uint64_t, const std::string &, int, const std::string &, const std::string &)> deliver;
+};
 class Pairing {
   public:
     Reply handle(const Request &, const Identity &, const Crypto &);
@@ -84,15 +93,17 @@ class Control {
   public:
     explicit Control(Identity id) : identity_(std::move(id)) {}
     void renamed(const Identity &id) { identity_ = id; }
-    Reply serve(const Request &, const std::string &peer, media::Backend &);
+    Reply serve(const Request &, const std::string &peer, media::Backend &, const ResourceBackend & = {});
     void tick(media::Backend &);
     std::string event(const std::string &owner) const;
+    std::string resourceEvent(const std::string &owner, const ResourceBackend &) const;
     static std::string client(const Request &, const std::string &peer);
 
   private:
     Identity identity_;
-    std::string owner_, uri_, previous_;
+    std::string owner_, uri_, item_, previous_;
     double initial_ = 0;
+    bool seconds_ = false;
     media::Playback snapshot_;
 };
 class Server {
@@ -103,7 +114,7 @@ class Server {
     int port() const;
     bool ready() const;
     void pump(media::Backend &, int timeout, const Crypto &crypto = {}, const StageTrace &trace = {},
-              const LiveBackend &live = {});
+              const LiveBackend &live = {}, const ResourceBackend &resources = {});
 
   private:
     struct Impl;

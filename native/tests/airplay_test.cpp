@@ -28,6 +28,44 @@ static void check_pairing(const Identity &id) {
     expect(connection.handle(finish, id, primitives).code == 200 && connection.verified(), "confirmed proof");
     expect(connection.handle(finish, id, primitives).code == 403, "consumed proof");
 }
+static void check_sender_resources(const Identity &id) {
+    using V = plist::Value;
+    using namespace castora::media;
+    Control control(id);
+    Playback clock;
+    Backend backend{[&](const Command &c) {
+        if(c.action==Action::Play)clock.state=State::Playing;
+        if(c.action==Action::Stop)clock.state=State::Empty;
+        return 0;
+    },[&]{return clock;}};
+    const std::string uri="mlhls://localhost/owned/master.m3u8";
+    Request play{"POST","/play","HTTP/1.1",plist::encode(V::dict({{"Content-Location",V::text(uri)},{"uuid",V::text("current")}}))};
+    play.headers["x-apple-session-id"]="session";
+    expect(control.serve(play,"sender",backend).code==200,"virtual media admitted");
+    ResourceBackend reads;
+    reads.take=[&]{return std::optional<ResourceRead>{{0,uri,"bytes=16-31"}};};
+    expect(control.resourceEvent("other|session",reads).empty(),"only owner receives virtual URL");
+    auto issued=plist::decode(control.resourceEvent("sender|session",reads));
+    auto req=issued.get("request");
+    expect(req && req->get("FCUP_Response_RequestID")->integer==0 &&
+           req->get("FCUP_Response_Headers")->string("Range")=="bytes=16-31","first resource and range encoded");
+    Request action=play; action.path="/action";
+    auto response=V::dict({{"FCUP_Response_URL",V::text(uri)},{"FCUP_Response_RequestID",V::num(0)},
+                           {"FCUP_Response_StatusCode",V::num(206)},{"FCUP_Response_Data",V::data("part")},
+                           {"FCUP_Response_Headers",V::dict({{"Content-Range",V::text("bytes 16-19/32")}})}});
+    action.body=plist::encode(V::dict({{"type",V::text("unhandledURLResponse")},{"params",response}}));
+    bool delivered=false;
+    reads.deliver=[&](uint64_t n,const std::string &url,int code,const std::string &range,const std::string &data){
+        delivered=n==0 && url==uri && code==206 && data=="part" && range=="bytes 16-19/32";return 200;
+    };
+    expect(control.serve(action,"other",backend,reads).code==409 && !delivered,"other sender cannot answer");
+    expect(control.serve(action,"sender",backend,reads).code==200 && delivered,"matched body and range");
+    for(const auto &item:{"previous","current"}) {
+        action.body=plist::encode(V::dict({{"type",V::text("playlistRemove")},{"params",V::dict({{"item",V::dict({{"uuid",V::text(item)}})}})}}));
+        expect(control.serve(action,"sender",backend,reads).code==200,"remove item");
+        expect((clock.state==State::Empty)==(std::string(item)=="current"),"ignore stale removal");
+    }
+}
 int main() {
     {
         using namespace castora::net;
@@ -62,6 +100,7 @@ int main() {
     const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     auto id = identity("Living.Room", uuid, "127.0.0.1", 7368, key);
     check_pairing(id);
+    check_sender_resources(id);
     expect(id.name == "Living.Room" && id.device_id == "72:BC:81:AE:07:AE", "DNS label and local identity");
     auto ours = announcement(id);
     const std::string living_room = u8"\u5ba2\u5385\u7535\u89c6";

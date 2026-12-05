@@ -52,6 +52,10 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
 }
 
 internal class AirPlayCallbacks(private val sessions: UrlSessions, private val identity: InstallationIdentity, private val live: LiveSessions) {
+    private var reads: SenderReads? = null
+    fun takeResource() = reads?.take()
+    fun deliverResource(id: Long, url: ByteArray, status: Int, range: ByteArray, data: ByteArray) =
+        reads?.deliver(id, url.decodeToString(), status, range.decodeToString(), data) ?: 410
     fun openLive(mirror: Boolean) = runBlocking { live.open(mirror) }
     fun liveSample(format: Int, data: ByteBuffer, pts: Long, rate: Int, channels: Int) = live.sample(format,data,pts,rate,channels)
     fun liveActive() = live.active()
@@ -59,15 +63,21 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
     fun flushLive() { live.flush() }
     suspend fun shutdown() { live.end(); end() }
     fun crypto(op: Int, key: ByteArray, data: ByteArray) = identity.compute(op, key, data)
-    suspend fun end() = sessions.end()
+    suspend fun end() { reads?.close(); reads = null; sessions.end() }
     fun clock() = sessions.clock.nativeFields()
     fun command(action: Int, address: ByteArray, format: ByteArray, name: ByteArray, author: ByteArray, value: Long): Int = runBlocking {
         when (action) {
-            0 -> when (sessions.load(UrlMedia(address.decodeToString(), format.decodeToString(), name.decodeToString(),
-                author.decodeToString(), ContentKind.Video))) {
+            0 -> {
+                val url = address.decodeToString()
+                val source = if (SenderResources.handles(url)) SenderReads() else null
+                val result = sessions.load(UrlMedia(url, format.decodeToString(), name.decodeToString(),
+                    author.decodeToString(), ContentKind.Video, source))
+                if (result == MediaAdmission.Open) { reads?.close(); reads = source } else source?.close()
+                when (result) {
                 MediaAdmission.Open -> 0
                 MediaAdmission.Busy -> 409
                 MediaAdmission.Unavailable -> 422
+                }
             }
             1, 2, 4 -> {
                 val cmd = when (action) { 1 -> SessionCommand.Resume; 2 -> SessionCommand.Pause; else -> SessionCommand.Seek }

@@ -1,4 +1,5 @@
 #include "airplay.hpp"
+#include "plist.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -35,7 +36,7 @@ std::string real(double v) {
     out << std::fixed << std::setprecision(6) << v;
     return out.str();
 }
-std::string plist(const std::string &body) {
+std::string xml_plist(const std::string &body) {
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>" + body + "</dict></plist>";
 }
 std::string key(const std::string &name, const std::string &value) { return "<key>" + name + "</key>" + value; }
@@ -57,132 +58,41 @@ std::string field(const std::string &content, const std::string &keyName) {
     }
     return found;
 }
-// Read only the root dictionary and the scalar values defined for /play. Bound every offset to the object area.
-class Plist {
-    const std::string &b;
-    size_t table = 0, ref = 0, count = 0, root = 0;
-    std::vector<size_t> entries;
-    uint64_t integer(size_t p, size_t size, size_t limit) const {
-        if (size > 8 || !size || p > limit || size > limit - p)
-            throw std::out_of_range("plist integer");
-        uint64_t n = 0;
-        for (size_t i = 0; i < size; i++)
-            n = (n << 8) | uint8_t(b[p + i]);
-        return n;
+bool virtual_url(const std::string &s) { return s.rfind("mlhls://", 0) == 0 || s.rfind("nfhls://", 0) == 0; }
+bool valid_item(const std::string &s) {
+    return s.size() <= 64 &&
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return c >= 32 && c < 127; });
+}
+Selection read_item(const plist::Value &root) {
+    using V = plist::Value;
+    if (root.kind != V::Dict)
+        throw plist::Invalid();
+    Selection s;
+    std::map<std::string, const V *> fields;
+    for (const auto &p : root.fields)
+        if (!fields.emplace(lower(p.first), &p.second).second)
+            throw plist::Invalid();
+    auto text = [&](const char *key) -> std::string {
+        auto it = fields.find(key);
+        if (it == fields.end())
+            return {};
+        if (it->second->kind != V::Text)
+            throw plist::Invalid();
+        return it->second->bytes;
+    };
+    s.url = text("content-location");
+    s.session = text("x-apple-session-id");
+    s.item = text("uuid");
+    s.seconds = fields.count("start-position-seconds") != 0;
+    auto pos = fields.find(s.seconds ? "start-position-seconds" : "start-position");
+    if (pos != fields.end()) {
+        const auto &n = *pos->second;
+        if (n.kind != V::Real && n.kind != V::Integer)
+            throw plist::Invalid();
+        s.start = n.kind == V::Real ? n.real : static_cast<double>(n.integer);
     }
-    size_t length(size_t &p, unsigned low) const {
-        if (low != 15)
-            return low;
-        unsigned marker = integer(p++, 1, table);
-        if ((marker >> 4) != 1 || (marker & 15) > 2)
-            throw std::out_of_range("plist length");
-        size_t bytes = 1u << (marker & 15);
-        auto n = integer(p, bytes, table);
-        p += bytes;
-        return static_cast<size_t>(n);
-    }
-    size_t object(size_t r) const { return entries.at(static_cast<size_t>(integer(r, ref, table))); }
-    std::string text(size_t p) const {
-        unsigned marker = integer(p++, 1, table);
-        auto type = marker >> 4;
-        auto n = length(p, marker & 15);
-        if ((type != 5 && type != 6) || n > 4096 || p > table || n > (table - p) / (type == 6 ? 2 : 1))
-            throw std::out_of_range("plist string");
-        if (type == 5)
-            return b.substr(p, n);
-        std::string s;
-        for (size_t i = 0; i < n; i++) {
-            unsigned ch = integer(p + i * 2, 2, table);
-            if (ch < 128)
-                s += char(ch);
-            else if (ch < 2048) {
-                s += char(0xc0 | (ch >> 6));
-                s += char(0x80 | (ch & 63));
-            } else if (ch < 0xd800 || ch > 0xdfff) {
-                s += char(0xe0 | (ch >> 12));
-                s += char(0x80 | ((ch >> 6) & 63));
-                s += char(0x80 | (ch & 63));
-            } else
-                throw std::out_of_range("Unsupported UTF-16 surrogate");
-        }
-        return s;
-    }
-    double number(size_t p) const {
-        unsigned marker = integer(p++, 1, table);
-        if ((marker >> 4) == 1 && (marker & 15) <= 3)
-            return static_cast<double>(integer(p, 1u << (marker & 15), table));
-        if (marker == 0x23) {
-            auto bits = integer(p, 8, table);
-            double v;
-            std::memcpy(&v, &bits, 8);
-            return v;
-        }
-        if (marker == 0x22) {
-            uint32_t bits = static_cast<uint32_t>(integer(p, 4, table));
-            float v;
-            std::memcpy(&v, &bits, 4);
-            return v;
-        }
-        throw std::out_of_range("plist number");
-    }
-
-  public:
-    explicit Plist(const std::string &data) : b(data) {
-        if (b.size() < 40 || b.compare(0, 8, "bplist00"))
-            throw std::out_of_range("not binary plist");
-        size_t t = b.size() - 32;
-        size_t offset = integer(t + 6, 1, b.size());
-        ref = integer(t + 7, 1, b.size());
-        auto n = integer(t + 8, 8, b.size()), r = integer(t + 16, 8, b.size()),
-             tab = integer(t + 24, 8, b.size());
-        if (n == 0 || n > 512 || r >= n || tab < 8 || tab > t || ref == 0 || ref > 4 || offset == 0 ||
-            offset > 8 || n * offset != t - tab)
-            throw std::out_of_range("plist table");
-        table = static_cast<size_t>(tab);
-        count = static_cast<size_t>(n);
-        root = static_cast<size_t>(r);
-        for (size_t i = 0; i < count; i++) {
-            auto pos = integer(table + offset * i, offset, t);
-            if (pos < 8 || pos >= table)
-                throw std::out_of_range("plist offset");
-            entries.push_back(pos);
-        }
-    }
-    Selection read() const {
-        Selection out;
-        size_t p = entries.at(root);
-        unsigned m = integer(p++, 1, table);
-        if ((m >> 4) != 13)
-            throw std::out_of_range("plist root");
-        auto n = length(p, m & 15);
-        if (n > 64 || p > table || 2 * n * ref > table - p)
-            throw std::out_of_range("dictionary");
-        bool url = false, start = false, sid = false;
-        for (size_t i = 0; i < n; i++) {
-            auto k = lower(text(object(p + i * ref)));
-            auto v = object(p + (n + i) * ref);
-            if (k == "content-location") {
-                if (url)
-                    throw std::out_of_range("duplicate URL");
-                url = true;
-                out.url = text(v);
-            }
-            if (k == "x-apple-session-id") {
-                if (sid)
-                    throw std::out_of_range("duplicate session");
-                sid = true;
-                out.session = text(v);
-            }
-            if (k == "start-position") {
-                if (start)
-                    throw std::out_of_range("duplicate position");
-                start = true;
-                out.start = number(v);
-            }
-        }
-        return out;
-    }
-};
+    return s;
+}
 std::string eventState(const media::Playback &p) {
     switch (p.state) {
     case media::State::Playing:
@@ -233,7 +143,10 @@ int read_request(const std::string &data, Request &r, size_t &consumed) {
     if (out.headers.count("content-length")) {
         auto n = out.header("content-length");
         auto res = std::from_chars(n.data(), n.data() + n.size(), len);
-        if (n.empty() || res.ec != std::errc{} || res.ptr != n.data() + n.size() || len > 65536)
+        if (n.empty() || res.ec != std::errc{} || res.ptr != n.data() + n.size() ||
+            len > (out.path == "/action"           ? 2u * 1024 * 1024
+                   : out.method == "SET_PARAMETER" ? 512u * 1024
+                                                   : 65536u))
             return 413;
     }
     if (data.size() < end + 4 + len)
@@ -247,8 +160,8 @@ std::optional<Selection> selection(const Request &r) {
     Selection s;
     if (r.body.compare(0, 8, "bplist00") == 0) {
         try {
-            s = Plist(r.body).read();
-        } catch (const std::out_of_range &) {
+            s = read_item(plist::decode(r.body));
+        } catch (const plist::Invalid &) {
             return {};
         }
     } else {
@@ -262,10 +175,10 @@ std::optional<Selection> selection(const Request &r) {
         }
     }
     if (s.url.size() > 4096 || s.url.empty() ||
-        (s.url.rfind("http://", 0) != 0 && s.url.rfind("https://", 0) != 0) ||
+        (s.url.rfind("http://", 0) != 0 && s.url.rfind("https://", 0) != 0 && !virtual_url(s.url)) ||
         std::any_of(s.url.begin(), s.url.end(),
                     [](unsigned char c) { return c <= 32 || c == 127 || c == '\\'; }) ||
-        !std::isfinite(s.start) || s.start < 0 || s.start > 1)
+        !std::isfinite(s.start) || s.start < 0 || s.start > (s.seconds ? 8640000. : 1.) || !valid_item(s.item))
         return {};
     return s;
 }
@@ -285,7 +198,9 @@ void Control::tick(media::Backend &b) {
         initial_ = 0;
     }
     if (initial_ > 0 && snapshot_.seekable && snapshot_.duration > 0) {
-        auto offset = static_cast<int64_t>(initial_ * snapshot_.duration);
+        auto offset =
+            std::min(snapshot_.duration,
+                     static_cast<int64_t>(initial_ * (seconds_ ? 1000. : double(snapshot_.duration))));
         if (!b.command({media::Action::Seek, {}, {}, {}, {}, offset}))
             initial_ = 0;
     }
@@ -293,10 +208,31 @@ void Control::tick(media::Backend &b) {
 std::string Control::event(const std::string &keyId) const {
     if (keyId != owner_ && keyId != previous_)
         return {};
-    return plist(key("category", string("video")) +
-                 key("state", string(keyId == owner_ ? eventState(snapshot_) : "stopped")));
+    return xml_plist(key("category", string("video")) +
+                     key("state", string(keyId == owner_ ? eventState(snapshot_) : "stopped")));
 }
-Reply Control::serve(const Request &r, const std::string &peer, media::Backend &b) {
+std::string Control::resourceEvent(const std::string &who, const ResourceBackend &resources) const {
+    using V = plist::Value;
+    if (!resources.take || who != owner_ || !virtual_url(uri_))
+        return {};
+    auto request = resources.take();
+    if (!request)
+        return {};
+    auto headers = V::dict({{"X-Playback-Session-Id", V::text(who.substr(who.find('|') + 1))}});
+    if (!request->range.empty())
+        headers.fields.emplace("Range", V::text(request->range));
+    auto player = V::num(request->id + 2);
+    auto message = V::dict({{"FCUP_Response_ClientInfo", V::num(request->id)},
+                            {"FCUP_Response_ClientRef", V::num(request->id)},
+                            {"FCUP_Response_Headers", std::move(headers)},
+                            {"FCUP_Response_RequestID", V::num(request->id)},
+                            {"FCUP_Response_URL", V::text(request->uri)},
+                            {"sessionID", player}});
+    return plist::encode(V::dict(
+        {{"request", std::move(message)}, {"sessionID", player}, {"type", V::text("unhandledURLRequest")}}));
+}
+Reply Control::serve(const Request &r, const std::string &peer, media::Backend &b,
+                     const ResourceBackend &resources) {
     using namespace media;
     auto who = client(r, peer);
     if (who.empty())
@@ -304,7 +240,7 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
     auto split = r.path.find('?');
     auto path = r.path.substr(0, split);
     auto query = split == r.path.npos ? "" : r.path.substr(split + 1);
-    auto info = [&](std::string body) { return Reply{200, plist(body), "text/x-apple-plist+xml"}; };
+    auto info = [&](std::string body) { return Reply{200, xml_plist(body), "text/x-apple-plist+xml"}; };
     if (r.method == "OPTIONS")
         return {};
     if (r.method == "GET" && path == "/info")
@@ -320,31 +256,91 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             return {400};
         return {101, {}, {}, true};
     }
-    if (path == "/fp-setup" || path == "/stream" ||
-        path == "/auth-setup" || r.method == "SETUP" || r.method == "ANNOUNCE" || r.method == "RECORD")
+    if (path == "/fp-setup" || path == "/stream" || path == "/auth-setup" || r.method == "SETUP" ||
+        r.method == "ANNOUNCE" || r.method == "RECORD")
         return {501};
     tick(b);
     const bool replaceEnded = r.method == "POST" && path == "/play" &&
                               (snapshot_.state == State::Ended || snapshot_.state == State::Error);
     if (!owner_.empty() && owner_ != who && !replaceEnded)
         return {409};
+    if (r.method == "POST" && path == "/action") {
+        using V = plist::Value;
+        if (owner_ != who)
+            return {410};
+        try {
+            const auto root = plist::decode(r.body);
+            auto params = root.get("params");
+            if (!params || params->kind != V::Dict)
+                return {400};
+            auto type = root.string("type");
+            if (type == "unhandledURLResponse") {
+                auto id = params->get("FCUP_Response_RequestID"),
+                     status = params->get("FCUP_Response_StatusCode"), data = params->get("FCUP_Response_Data"),
+                     headers = params->get("FCUP_Response_Headers");
+                auto uri = params->string("FCUP_Response_URL");
+                if (!id || id->kind != V::Integer || id->integer > INT64_MAX || uri.empty() ||
+                    uri.size() > 4096 ||
+                    (status && (status->kind != V::Integer || (status->integer && status->integer < 100) ||
+                                status->integer > 599)) ||
+                    (data && data->kind != V::Data) || (headers && headers->kind != V::Dict))
+                    return {400};
+                int code = status ? static_cast<int>(status->integer) : 0;
+                if ((code == 0 || code == 200 || code == 206) && !data)
+                    return {400};
+                auto range = headers ? headers->string("Content-Range") : "";
+                if (headers && range.empty())
+                    range = headers->string("content-range");
+                if (range.size() > 127 || !resources.deliver)
+                    return {400};
+                int result = resources.deliver(id->integer, uri, code, range, data ? data->bytes : "");
+                if (result != 200)
+                    return {result};
+                return info(key("errorCode", "<integer>0</integer>"));
+            }
+            if (type == "playlistInsert" || type == "playlistRemove") {
+                auto item = params->get("item");
+                if (item && item->kind != V::Dict)
+                    return {400};
+                if (type == "playlistRemove" && item && item->get("uuid")) {
+                    auto uuid = item->get("uuid");
+                    if (uuid->kind != V::Text || uuid->bytes.empty() || !valid_item(uuid->bytes))
+                        return {400};
+                    if (uuid->bytes != item_)
+                        return {}; // Late removal of an earlier item.
+                }
+                if (type == "playlistInsert" && !item)
+                    return {400};
+                Request next = r;
+                next.path = type == "playlistInsert" ? "/play" : "/stop";
+                next.body = type == "playlistInsert" ? plist::encode(*item) : "";
+                return serve(next, peer, b, resources);
+            }
+            return {501};
+        } catch (const plist::Invalid &) {
+            return {400};
+        }
+    }
     if (r.method == "POST" && path == "/play") {
         auto s = selection(r);
         if (!s)
             return {400};
-        if (owner_ != who || uri_ != s->url || snapshot_.state == State::Ended ||
+        if (owner_ != who || uri_ != s->url || item_ != s->item || snapshot_.state == State::Ended ||
             snapshot_.state == State::Error) {
             auto ext = lower(s->url.substr(0, s->url.find_first_of("?#")));
             const auto suffix = ext.substr(ext.find_last_of('.') + 1);
-            const std::string mime = suffix == "m3u8" ? "application/vnd.apple.mpegurl"
-                                   : suffix == "mp4" || suffix == "m4v" ? "video/mp4" : "";
-            if (auto code =
-                    b.command({Action::Load, s->url, mime}))
+            const std::string mime = virtual_url(s->url) || suffix == "m3u8" ? "application/vnd.apple.mpegurl"
+                                     : suffix == "mp4" || suffix == "m4v"    ? "video/mp4"
+                                                                             : "";
+            if (auto code = b.command({Action::Load, s->url, mime}))
                 return {code};
-            if (owner_ != who) previous_ = owner_;
+            if (owner_ != who)
+                previous_ = owner_;
             owner_ = who;
             uri_ = s->url;
             initial_ = s->start;
+            seconds_ = s->seconds;
+            item_ = s->item;
         }
         if (auto code = b.command({Action::Play})) {
             b.command({Action::Stop});
@@ -355,7 +351,7 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             return {code};
         }
         tick(b);
-        return {};
+        return virtual_url(s->url) ? info(key("errorCode", "<integer>0</integer>")) : Reply{};
     }
     if (path == "/stop" && r.method == "POST") {
         if (!owner_.empty()) {

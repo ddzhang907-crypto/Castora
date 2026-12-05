@@ -10,7 +10,8 @@ class UrlSessions(private val input: ReceiverInput, private val player: UrlPlayb
     private var current: Admission.Accepted? = null
     val clock: MediaClock get() = if (player.activeId == current?.id) player.clock.value else MediaClock()
     suspend fun load(media: UrlMedia): MediaAdmission {
-        if (!player.accepts(media.uri)) return MediaAdmission.Unavailable
+        if (!(media.resources != null && SenderResources.handles(media.uri)) && !player.accepts(media.uri))
+            return MediaAdmission.Unavailable
         end()
         val lease = Lease(player)
         val commands = if (media.kind == ContentKind.Image) setOf(SessionCommand.Resume) else SessionCommand.entries.toSet()

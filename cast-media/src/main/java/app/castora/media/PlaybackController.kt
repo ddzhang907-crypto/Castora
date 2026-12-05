@@ -135,7 +135,8 @@ class PlaybackController(context: Context) {
             override val clock = this@PlaybackController.clock
             override fun accepts(uri: String) = policy.valid(uri)
             override suspend fun open(id: SessionId, media: UrlMedia) = withContext(Dispatchers.Main.immediate) {
-                if (!policy.valid(media.uri) || current.value != null) return@withContext false
+                val fromSender = media.resources != null && SenderResources.handles(media.uri)
+                if ((!fromSender && !policy.valid(media.uri)) || current.value != null) return@withContext false
                 val http = policy.client(network)
                 client = http
                 current.value = Presentation(id, media)
@@ -176,6 +177,7 @@ class PlaybackController(context: Context) {
     }
 
     private fun release() {
+        current.value?.media?.resources?.close()
         liveDecoder?.close(); liveDecoder = null
         artworkTask = null // The session scope below owns and cancels its decode.
         current.value = null
@@ -187,7 +189,8 @@ class PlaybackController(context: Context) {
     }
     private fun gain() = if (muted) 0f else volume / 100f
     private fun preparePlayer(id: SessionId, http: OkHttpClient, media: UrlMedia) {
-        val factory = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
+        val network = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
+        val factory = media.resources?.let { SenderDataSource.factory(it, network) } ?: network
         val item = MediaItem.fromUri(media.uri)
         val source = if (media.mime.endsWith("mpegurl", true)) HlsMediaSource.Factory(factory).createMediaSource(item)
             else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
