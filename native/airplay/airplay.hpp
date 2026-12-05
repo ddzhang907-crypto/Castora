@@ -58,6 +58,20 @@ struct Reply {
     std::string body, type;
     bool reverse = false;
 };
+// Platform crypto operates on bytes only. Connection state and the signed transcript belong to C++.
+enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr };
+using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
+using StageTrace = std::function<void(const char *, int)>;
+class Pairing {
+  public:
+    Reply handle(const Request &, const Identity &, const Crypto &);
+    bool pending() const { return !cipher_.empty(); }
+    bool verified() const { return verified_; }
+
+  private:
+    std::string cipher_, transcript_, peer_;
+    bool verified_ = false;
+};
 class Control {
   public:
     explicit Control(Identity id) : identity_(std::move(id)) {}
@@ -80,7 +94,7 @@ class Server {
     ~Server();
     int port() const;
     bool ready() const;
-    void pump(media::Backend &, int timeout);
+    void pump(media::Backend &, int timeout, const Crypto &crypto = {}, const StageTrace &trace = {});
 
   private:
     struct Impl;

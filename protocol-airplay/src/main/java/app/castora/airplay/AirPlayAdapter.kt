@@ -6,6 +6,8 @@ import app.castora.core.*
 import kotlinx.coroutines.*
 import java.util.UUID
 
+internal class InstallationIdentity(val publicKey: String, val compute: (Int, ByteArray, ByteArray) -> ByteArray)
+
 data class AirPlayBinding(val address: String, val prefix: Int, val wifi: Boolean, val name: String,
                           val uuid: UUID, val playback: UrlPlayback)
 
@@ -20,7 +22,7 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
     override val protocol = CastProtocol.AirPlay
     private val app = context.applicationContext
     private val wifi = app.getSystemService(WifiManager::class.java)
-    private val publicKey by lazy { discoveryPublicKey(app) }
+    private val identity by lazy { loadIdentity(app) }
     override suspend fun listen(input: ReceiverInput) = withContext(Dispatchers.IO) {
         input.recoverNetworkListener {
             val config = checkNotNull(binding())
@@ -28,8 +30,8 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
             lock?.acquire()
             try {
                 val native = NativeAirPlay.open(config.address, config.prefix, config.name.encodeToByteArray(),
-                    config.uuid.toString(), publicKey)
-                val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"))
+                    config.uuid.toString(), identity.publicKey)
+                val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"), identity)
                 try {
                     var ready = false
                     while (isActive) {
@@ -47,7 +49,8 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
     }
 }
 
-internal class AirPlayCallbacks(private val sessions: UrlSessions) {
+internal class AirPlayCallbacks(private val sessions: UrlSessions, private val identity: InstallationIdentity) {
+    fun crypto(op: Int, key: ByteArray, data: ByteArray) = identity.compute(op, key, data)
     suspend fun end() = sessions.end()
     fun clock() = sessions.clock.nativeFields()
     fun command(action: Int, address: ByteArray, format: ByteArray, name: ByteArray, author: ByteArray, value: Long): Int = runBlocking {

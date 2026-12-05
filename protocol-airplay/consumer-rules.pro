@@ -1,2 +1,3 @@
 -keep class app.castora.airplay.NativeAirPlay { native <methods>; }
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { int command(int,byte[],byte[],byte[],byte[],long); long[] clock(); }
+-keepclassmembers class app.castora.airplay.AirPlayCallbacks { byte[] crypto(int,byte[],byte[]); }

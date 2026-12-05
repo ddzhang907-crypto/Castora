@@ -6,10 +6,32 @@ static void expect(bool ok, const char *what) {
     if (!ok)
         throw std::runtime_error(what);
 }
+static void check_pairing(const Identity &id) {
+    const std::string peer(32, 'p'), local(32, 'l'), signer(32, 's'), signature(64, 'x');
+    Crypto primitives = [&](Primitive op, const std::string &a, const std::string &b) -> std::string {
+        switch (op) {
+        case Primitive::Agree: return a == peer ? local + std::string(32, 'k') : "";
+        case Primitive::Sign: return a == local + peer ? signature : "";
+        case Primitive::Verify: return a == signer && b == peer + local + signature ? "\1" : "";
+        case Primitive::Sha512: return std::string(64, 'h');
+        case Primitive::AesCtr: return b;
+        }
+        return {};
+    };
+    Pairing connection;
+    Request first{"POST", "/pair-verify", "RTSP/1.0", std::string("\1\0\0\0", 4) + peer + signer};
+    auto challenge = connection.handle(first, id, primitives);
+    expect(challenge.code == 200 && challenge.body == local + signature && connection.pending(), "signed challenge");
+    Request finish{"POST", "/pair-verify", "RTSP/1.0", std::string(4, '\0') + signature};
+    expect(Pairing{}.handle(finish, id, primitives).code == 403, "proof belongs to its connection");
+    expect(connection.handle(finish, id, primitives).code == 200 && connection.verified(), "confirmed proof");
+    expect(connection.handle(finish, id, primitives).code == 403, "consumed proof");
+}
 int main() {
     const std::string uuid = "72bc81ae-07ae-4300-a1ce-779954c18bf6";
     const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     auto id = identity("Living.Room", uuid, "127.0.0.1", 7368, key);
+    check_pairing(id);
     expect(id.name == "Living.Room" && id.device_id == "72:BC:81:AE:07:AE", "DNS label and local identity");
     auto ours = announcement(id);
     const std::string living_room = u8"\u5ba2\u5385\u7535\u89c6";

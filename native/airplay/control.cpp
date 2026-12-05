@@ -320,7 +320,7 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             return {400};
         return {101, {}, {}, true};
     }
-    if (path == "/pair-setup" || path == "/pair-verify" || path == "/fp-setup" || path == "/stream" ||
+    if (path == "/fp-setup" || path == "/stream" ||
         path == "/auth-setup" || r.method == "SETUP" || r.method == "ANNOUNCE" || r.method == "RECORD")
         return {501};
     tick(b);

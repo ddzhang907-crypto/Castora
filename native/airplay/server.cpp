@@ -16,6 +16,7 @@ struct Client {
     size_t sent = 0;
     bool close = false, awaitAck = false;
     Time::time_point deadline = Time::now() + 5s, ackAt{};
+    Pairing pairing;
 };
 std::string encode(const Reply &r, const Request &req, bool close) {
     const char *reason = "Error";
@@ -28,6 +29,9 @@ std::string encode(const Reply &r, const Request &req, bool close) {
         break;
     case 400:
         reason = "Bad Request";
+        break;
+    case 403:
+        reason = "Forbidden";
         break;
     case 404:
         reason = "Not Found";
@@ -87,6 +91,7 @@ struct Server::Impl {
     bool active = false, second = false;
     Time::time_point next{}, responseDue{}, mediaTick{}, defended{};
     std::vector<Bytes> pending;
+    std::map<std::pair<std::string, int>, Time::time_point> lastTrace;
     std::mt19937 rng{std::random_device{}()};
     Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
          const std::string &public_key) {
@@ -195,7 +200,7 @@ struct Server::Impl {
             second = true;
         }
     }
-    void process(Client &c, media::Backend &b) {
+    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace) {
         if (!c.out.empty())
             return;
         if (!c.reverseKey.empty()) {
@@ -257,7 +262,29 @@ struct Server::Impl {
                 sid = c.session;
             if (!sid.empty())
                 req.headers["x-apple-session-id"] = sid;
-            r = mismatch ? Reply{400} : control->serve(req, c.peer, b);
+            if (req.path == "/pair-setup" || req.path == "/pair-verify") {
+                r = c.pairing.handle(req, id, crypto);
+                if (r.code != 200) c.close = true;
+            } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
+                r = {403};
+                c.close = true;
+            } else {
+                r = mismatch ? Reply{400} : control->serve(req, c.peer, b);
+            }
+            const char *stage = nullptr;
+            if (req.path == "/pair-setup") stage = "identity";
+            else if (req.path == "/pair-verify") stage = "verify";
+            else if (req.path == "/fp-setup" || req.path == "/auth-setup") stage = "media-auth";
+            else if (req.method == "SETUP" || req.method == "ANNOUNCE") stage = "setup";
+            else if (req.method == "RECORD") stage = "record";
+            else if (req.path == "/play") stage = "video";
+            if (trace && stage) {
+                auto &last = lastTrace[{stage, r.code}];
+                if (last == Time::time_point{} || Time::now() - last >= 5s) {
+                    trace(stage, r.code);
+                    last = Time::now();
+                }
+            }
             if ((r.code == 101 || (r.code == 200 && req.path == "/play")) && !sid.empty())
                 c.session = sid;
             if (r.reverse) {
@@ -273,7 +300,7 @@ struct Server::Impl {
         c.sent = 0;
         c.deadline = Time::now() + (c.reverseKey.empty() ? 30s : 180s);
     }
-    void pump(media::Backend &b, int timeout) {
+    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace) {
         dns();
         if (Time::now() >= mediaTick) {
             control->tick(b);
@@ -286,7 +313,7 @@ struct Server::Impl {
         FD_SET(tcp.s, &reads);
         FD_SET(udp.s, &reads);
         for (auto &c : clients) {
-            process(c, b);
+            process(c, b, crypto, trace);
             top = std::max(top, c.fd.s);
             if (c.out.empty())
                 FD_SET(c.fd.s, &reads);
@@ -314,7 +341,7 @@ struct Server::Impl {
                     if (c.in.size() > 8192 + 65536 + 8192)
                         done = true;
                     else
-                        process(c, b);
+                        process(c, b, crypto, trace);
                 }
             } else if (!done && FD_ISSET(c.fd.s, &writes)) {
                 int sent =
@@ -347,5 +374,7 @@ Server::Server(const std::string &ip, int prefix, std::string name, const std::s
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }
-void Server::pump(media::Backend &b, int timeout) { impl_->pump(b, timeout); }
+void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace) {
+    impl_->pump(b, timeout, crypto, trace);
+}
 } // namespace castora::airplay
