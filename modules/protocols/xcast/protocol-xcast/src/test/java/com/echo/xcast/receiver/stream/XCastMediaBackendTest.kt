@@ -25,7 +25,8 @@ class XCastMediaBackendTest {
     @Test fun readyWaitsForConsumerAndUdpRejectsWrongPeerAndSsrc() = scenario(false)
     @Test fun optedInUdpProducesCompoundReportsAndBoundedNack() = scenario(true)
     @Test fun interfaceOnlyEndpointSupportsMediaAndFeedbackWithoutNetworkHandle() = scenario(true, null)
-    private fun scenario(adaptive: Boolean, networkId: Long? = 1) = runBlocking {
+    @Test fun downgradedVideoKeepsTheSameUdpEndpointSessionAndUnchangedAudio() = scenario(true, trackUpdate = true)
+    private fun scenario(adaptive: Boolean, networkId: Long? = 1, trackUpdate: Boolean = false) = runBlocking {
         val registry = XCastSamples()
         val submitted = CompletableDeferred<MediaInput.SampleStream>()
         val commands = java.util.concurrent.CopyOnWriteArrayList<CastCommand>()
@@ -39,7 +40,10 @@ class XCastMediaBackendTest {
         }
         val sender = DatagramSocket(InetSocketAddress("127.0.0.1", 0))
         val stranger = DatagramSocket(InetSocketAddress("127.0.0.1", 0))
-        val config = MediaConfig(1, sender.localPort, VideoConfig(1280, 720, 30, 3_000_000, 7, 0, "Z0IAH/QCgC3I", "aM48gA=="), AudioConfig(9, 0, "EZA="), adaptive)
+        val config = MediaConfig(1, sender.localPort, VideoConfig(if (trackUpdate) 1920 else 1280,
+            if (trackUpdate) 1080 else 720, 30, 3_000_000, 7, 0, "Z0IAH/QCgC3I", "aM48gA=="),
+            AudioConfig(9, 0, "EZA="), adaptive, performanceTiers = trackUpdate,
+            realtimeV2 = trackUpdate, trackUpdates = trackUpdate)
         val endpoint = LanEndpoint("lo", "127.0.0.1", networkId, false)
         val backend = XCastMediaBackend(this, endpoint, "test", sink, registry,
             { route, _ -> assertEquals(endpoint, route) }, { fail("Unexpected disconnect") }, { _, _ -> }, LogSink.NONE)
@@ -50,7 +54,7 @@ class XCastMediaBackendTest {
             assertTrue(commands.first() is CastCommand.BeginStartup)
             assertFalse(preparation.isCompleted)
             lease = registry.open(input.resource, 1)
-            assertFalse(preparation.isCompleted)
+            if (!trackUpdate) assertFalse(preparation.isCompleted)
             audioLease = registry.open(input.resource, 2)
             ready = withTimeout(2000) { preparation.await() }
             ready.start()
@@ -102,6 +106,30 @@ class XCastMediaBackendTest {
                     }
                 }
                 assertTrue("Missing compound application feedback", app); assertTrue("Missing NACK for an induced sequence gap", nack)
+            }
+            if (trackUpdate) {
+                val downgraded = config.copy(generation = 2, video = config.video.copy(width = 1280,
+                    height = 720, bitrate = 1_500_000, ssrc = 11))
+                ready.update(downgraded)
+                val changed = lease.read(buffer, 0) as SampleReadResult.FormatChanged
+                assertEquals(1280, changed.track.width)
+                assertEquals(720, changed.track.height)
+                assertEquals(2L, changed.track.formatGeneration)
+                val active = ready
+                assertThrows(IllegalArgumentException::class.java) { active.update(config) }
+                val oldVideo = VideoRtp(30, 180_000, 7, true, byteArrayOf(0x65, 3)).bytes()
+                val newVideo = VideoRtp(0, 180_000, 11, true, byteArrayOf(0x65, 4)).bytes()
+                val nextAudio = AudioRtp(0, 49_024, 9, byteArrayOf(0x21, 0x11)).bytes()
+                for (packet in listOf(oldVideo, newVideo, nextAudio))
+                    sender.send(DatagramPacket(packet, packet.size, destination))
+                val frame = withContext(Dispatchers.IO) { lease.read(buffer, 500) } as SampleReadResult.Sample
+                assertEquals(2L, frame.info.formatGeneration)
+                assertEquals(4.toByte(), buffer.get(buffer.limit() - 1))
+                val continued = withContext(Dispatchers.IO) { audioLease.read(buffer, 500) } as SampleReadResult.Sample
+                assertEquals(sound.info.formatGeneration, continued.info.formatGeneration)
+                assertTrue(continued.info.presentationTimeUs > sound.info.presentationTimeUs)
+                assertFalse(continued.info.discontinuity)
+                assertEquals(1, commands.count { it is CastCommand.SetMedia })
             }
             ready.retire()
             assertTrue(commands.last() == CastCommand.EndSession)

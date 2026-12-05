@@ -6,6 +6,7 @@
     {"name":"missing actual sent-byte evidence cannot invent a deficit","phases":[[2000,"healthy"],[12000,"rtt_unknown"]]},
     {"name":"severe loss can recover within four seconds","phases":[[2000,"healthy"],[4000,"loss"],[2000,"healthy"],[4000,"loss"],[2000,"healthy"]]},
     {"name":"sustained severe loss has no fast large cut","phases":[[2000,"healthy"],[8000,"loss"]],"reason":"network_loss","earliestMs":7000,"latestMs":8000},
+    {"name":"brief recovery resets the loss window before a subsequent real cut","phases":[[2000,"healthy"],[4000,"loss"],[2000,"healthy"],[8000,"loss"]],"reason":"network_loss","earliestMs":13000,"latestMs":14000},
     {"name":"high network delay that is draining can recover","phases":[[2000,"healthy"],[9000,"draining"]]},
     {"name":"sustained deep queue waits before a small cut","phases":[[2000,"healthy"],[10000,"deep"]],"reason":"network_delay","earliestMs":8000,"latestMs":9000},
     {"name":"receiver burst can drain for more than five seconds","phases":[[2000,"healthy"],[8000,"receiver_draining"]]},
@@ -20,6 +21,7 @@
     {"name":"persistent playback pressure waits ten seconds","phases":[[4000,"healthy"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":14100,"latestMs":14500},
     {"name":"stalls cannot bypass the ten second observation","phases":[[4000,"healthy"],[16000,"stall"]],"reason":"playback_stalled","earliestMs":15000,"latestMs":15500},
     {"name":"stale feedback discards previous pressure","phases":[[4000,"healthy"],[9000,"pressure"],[2000,"missing"],[9000,"pressure"],[2000,"healthy"]]},
+    {"name":"after feedback resumes new sustained pressure eventually permits a tier cut","phases":[[4000,"healthy"],[9000,"pressure"],[2000,"missing"],[15000,"pressure"]],"reason":"continuity_after_rate_cut","earliestMs":25100,"latestMs":25500},
     {"name":"720 is the final tier even under prolonged pressure","initial":3,"phases":[[4000,"healthy"],[30000,"low_pressure"]]}
   ],
   "extendedTier": [
