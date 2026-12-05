@@ -6,6 +6,7 @@
 #include "hap.hpp"
 #include "dacp.hpp"
 #include "sdp.hpp"
+#include "hls.hpp"
 #include <fstream>
 #include <iterator>
 #include <iostream>
@@ -149,7 +150,30 @@ static void check_remote_seek() {
     write("RTSP/1.0 200 OK\r\nCSeq: 99\r\n\r\n");
     expect(replies.back()==std::make_pair(uint64_t(12),false) && event.s==invalid,"mismatched response fails command");
 }
+static void check_condensed_hls() {
+    const std::string header = "#EXTM3U\r\n#EXT-X-MEDIA-SEQUENCE:14\r\n";
+    const std::string tag = "#YT-EXT-CONDENSED-URL:PARAMS=\"seq,token\",PREFIX=\"chunk/\",BASE-URI=\"https://example.test/asset%2Fid/?auth=x%2By\"\r\n";
+    const std::string ordinary = "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\r\n#EXTINF:2.0,\r\n";
+    std::string output;
+    expect(expand_hls_playlist(header + ordinary + "file.ts\n", output) && output.empty(), "ordinary HLS stays byte-identical");
+    expect(expand_hls_playlist(header + tag + ordinary + "chunk/14/a%2Fb\r\n#EXT-X-ENDLIST", output) &&
+           output == header + ordinary + "https://example.test/asset%2Fid/seq/14/token/a%2Fb?auth=x%2By\r\n#EXT-X-ENDLIST",
+           "encoded signature, parameter order, key tag and line endings preserved");
+    for (const std::string &tail : {"chunk/14", "chunk/14/a/b", "other/14/a", "chunk/../a", "chunk//a"})
+        expect(!expand_hls_playlist(header + tag + tail, output), "invalid segment does not silently request the wrong URL");
+    expect(!expand_hls_playlist(header + tag + tag, output), "reject conflicting URL dictionaries");
+    expect(!expand_hls_playlist(header + "#YT-EXT-CONDENSED-URL:BASE-URI=\"file:///tmp\",PREFIX=\"\",PARAMS=\"n\"\n1", output),
+           "do not expand file scheme");
+    expect(expand_hls_playlist(header + tag + "#EXT-X-STREAM-INF:BANDWIDTH=2000\r\nvariant.m3u8", output) &&
+           output.find("variant.m3u8") != output.npos, "variant URI stays relative to its master");
+    const auto longBase = std::string(3500, 'x');
+    std::string oversized = header + "#YT-EXT-CONDENSED-URL:BASE-URI=\"https://example.test/" + longBase +
+                            "\",PARAMS=\"n\",PREFIX=\"seg/\"\n";
+    for (int i = 0; i < 1300; ++i) oversized.append("seg/1\n");
+    expect(!expand_hls_playlist(oversized, output), "bounded expanded manifest");
+}
 int main() {
+    check_condensed_hls();
     check_remote_seek();
     for(unsigned channels:{1u,2u}){
         // Owned PyAV-encoded signals. Independently compare every reconstructed PCM sample.

@@ -6,6 +6,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 import plistlib
+import re
 import socket
 import subprocess
 import threading
@@ -14,6 +15,17 @@ import uuid
 from urllib.parse import urlsplit
 
 from airplay_wire import verify_discovery
+
+
+def condensed_fixture(files, base):
+    playlist = (files / "clip.m3u8").read_text(encoding="utf-8")
+    dictionary = (
+        f'#YT-EXT-CONDENSED-URL:BASE-URI="{base}",PREFIX="s/",PARAMS="seq,name"'
+    )
+    playlist = playlist.replace("#EXTM3U\n", f"#EXTM3U\n{dictionary}\n", 1)
+    return re.sub(
+        r"^part(\d{3})\.ts$", r"s/\1/part\1.ts", playlist, flags=re.M
+    ).encode()
 
 
 def exercise(host, port, files, serial, screenshot):
@@ -66,13 +78,23 @@ def exercise(host, port, files, serial, screenshot):
                 continue
             packet = event["request"]
             url = packet["FCUP_Response_URL"]
-            name = urlsplit(url).path.rsplit("/", 1)[1]
+            parsed = urlsplit(url)
+            name = parsed.path.rsplit("/", 1)[1]
             assert packet["FCUP_Response_Headers"]["X-Playback-Session-Id"] == sid
-            payload = (
-                b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nhttp://localhost/castora/clip.m3u8\n"
-                if url == root
-                else (files / name).read_bytes()
-            )
+            if url == root:
+                payload = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nhttp://localhost/castora/clip.m3u8\n"
+            elif name == "clip.m3u8":
+                payload = condensed_fixture(
+                    files, "http://localhost/media%2Fid?lease=a%2Bb"
+                )
+            else:
+                number = re.fullmatch(r"part(\d{3})\.ts", name)
+                assert (
+                    number
+                    and parsed.path == f"/media%2Fid/seq/{number[1]}/name/{name}"
+                    and parsed.query == "lease=a%2Bb"
+                ), url
+                payload = (files / name).read_bytes()
             params = {
                 "FCUP_Response_URL": url,
                 "FCUP_Response_RequestID": packet["FCUP_Response_RequestID"],
@@ -113,6 +135,7 @@ def exercise(host, port, files, serial, screenshot):
             pass
         with ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(service, reverse, stream)
+            active_item = "owned-intro"
             try:
                 request(
                     "/play",
@@ -122,12 +145,17 @@ def exercise(host, port, files, serial, screenshot):
                         "Start-Position-Seconds": 15.0,
                     },
                 )
-                assert ended.wait(13), (
-                    "sender did not receive the real end-of-item event"
-                )
+                if not ended.wait(13):
+                    if task.done():
+                        task.result()
+                    raise AssertionError(
+                        ("sender did not receive the real end-of-item event", seen)
+                    )
                 request("/rate?value=1", method="POST")
                 assert request("/getProperty?enableTrack") is None
-                assert request("/playback-info").get("readyToPlay") is False, "late rate restarted the completed intro"
+                assert request("/playback-info").get("readyToPlay") is False, (
+                    "late rate restarted the completed intro"
+                )
                 request(
                     "/action",
                     {
@@ -141,6 +169,7 @@ def exercise(host, port, files, serial, screenshot):
                         },
                     },
                 )
+                active_item = "owned-main"
                 request(
                     "/action",
                     {
@@ -173,7 +202,7 @@ def exercise(host, port, files, serial, screenshot):
                         )
                     )
                 print(
-                    f"PASS sender-assisted master, variant and {len(seen) - 2} segments; Android clock "
+                    f"PASS sender-assisted master, variant and {len(seen) - 2} signed, expanded segments; Android clock "
                     f"{clock['position']:.2f}/{clock['duration']:.2f}s; natural end, same-URL handoff, late removal and stale response isolation"
                 )
             finally:
@@ -182,7 +211,7 @@ def exercise(host, port, files, serial, screenshot):
                     "/action",
                     {
                         "type": "playlistRemove",
-                        "params": {"item": {"uuid": "owned-main"}},
+                        "params": {"item": {"uuid": active_item}},
                     },
                 )
                 assert removed == {"errorCode": 0}, removed

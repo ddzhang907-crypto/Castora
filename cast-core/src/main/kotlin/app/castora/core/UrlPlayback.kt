@@ -11,7 +11,7 @@ interface SenderResources : AutoCloseable {
 }
 
 data class UrlMedia(val uri: String, val mime: String, val title: String, val artist: String, val kind: ContentKind,
-                    val resources: SenderResources? = null)
+                    val resources: SenderResources? = null, val preparePlaylist: ((ByteArray) -> ByteArray?)? = null)
 enum class MediaPhase { Empty, Stopped, Buffering, Playing, Paused, Error, Ended }
 data class MediaClock(
     val phase: MediaPhase = MediaPhase.Empty, val durationMs: Long = -1, val positionMs: Long = 0,

@@ -17,6 +17,7 @@ internal object NativeAirPlay {
     external fun open(address: String, prefix: Int, name: ByteArray, uuid: String, publicKey: String): Long
     external fun pump(handle: Long, callback: AirPlayCallbacks): Boolean
     external fun close(handle: Long)
+    external fun preparePlaylist(bytes: ByteArray): ByteArray?
 }
 
 class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding?) : ProtocolAdapter {
@@ -85,7 +86,7 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
                 val url = address.decodeToString()
                 val source = if (SenderResources.handles(url)) SenderReads() else null
                 val result = sessions.load(UrlMedia(url, format.decodeToString(), name.decodeToString(),
-                    author.decodeToString(), ContentKind.Video, source))
+                    author.decodeToString(), ContentKind.Video, source, NativeAirPlay::preparePlaylist))
                 if (result == MediaAdmission.Open) { reads?.close(); reads = source } else source?.close()
                 when (result) {
                 MediaAdmission.Open -> 0

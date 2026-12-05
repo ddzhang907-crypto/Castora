@@ -201,7 +201,10 @@ class PlaybackController(context: Context) {
         val network = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
         val factory = media.resources?.let { SenderDataSource.factory(it, network) } ?: network
         val item = MediaItem.fromUri(media.uri)
-        val source = if (media.mime.endsWith("mpegurl", true)) HlsMediaSource.Factory(factory).createMediaSource(item)
+        fun hlsSource() = HlsMediaSource.Factory(factory).apply {
+            media.preparePlaylist?.let { setPlaylistParserFactory(SourcePlaylistParser(it)) }
+        }.createMediaSource(item)
+        val source = if (media.mime.endsWith("mpegurl", true)) hlsSource()
             else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
         val failedDecoder = AtomicReference<String?>()
         val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
@@ -256,7 +259,7 @@ class PlaybackController(context: Context) {
                 if (current.value?.id != id) return
                 if (tryUnlabelledPlaylist && error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
                     tryUnlabelledPlaylist = false
-                    player.setMediaSource(HlsMediaSource.Factory(factory).createMediaSource(item))
+                    player.setMediaSource(hlsSource())
                     player.prepare()
                     return
                 }

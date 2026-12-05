@@ -94,7 +94,7 @@ T005 的 `native/` 可用 CMake 在 Linux、Windows 和 Android 构建。DLNA �
 
 AirPlay 的 DNS-SD、mDNS、HTTP/RTSP 监听和设备信息由 C++ 提供。首页的投屏开关控制接收。发布构建通过 `_airplay._tcp` 声明视频 URL 与 HLS。内部 debug 构建按 XCast 已验证的无 PIN、H.264 配置同时公告 `_airplay._tcp` 和 `_raop._tcp`，使用同一个真实 IPv4 监听端口。两份 TXT 与 `/info`、`/server-info` 共用发现配置，包含本机身份、配对标识和公钥。debug 使用已有 Tink 和 Android Keystore 生成并保护每次安装独有的 Ed25519 身份。无 PIN 的 legacy 配对由 C++ 在单条控制连接内管理临时 X25519 协商及双方签名验证，Android 提供标准密码运算。[DNS-SD](https://www.rfc-editor.org/rfc/rfc6763) · [Tink 1.24.0](https://github.com/tink-crypto/tink-java/releases/tag/v1.24.0)
 
-视频 URL 与 DLNA 通过 `UrlSessions` 竞争同一播放名额。Media3 直接读普通 HTTP(S) 媒体。对于发送端持有的 `mlhls` 和 `nfhls` 播放列表，C++ 通过 PTTH 请求资源并校对会话、请求编号和 URL，Android 的 DataSource 将响应交给播放器。换片或断开会取消待取资源。进度、自然结束与换片通知源自当前播放项的真实状态。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
+视频 URL 与 DLNA 通过 `UrlSessions` 竞争同一播放名额。Media3 直接读普通 HTTP(S) 媒体。对于发送端持有的 `mlhls` 和 `nfhls` 播放列表，C++ 通过 PTTH 请求资源并校对会话、请求编号和 URL，Android 的 DataSource 将响应交给播放器。两种来源的 HLS 清单在进入播放器前都由同一个 C++ 函数处理 YouTube 缩写分片地址，保留签名参数与原始时间轴。换片或断开会取消待取资源。进度、自然结束与换片通知源自当前播放项的真实状态。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
 
 内部接收配置支持 RTSP/NTP 会话、明文 H.264 镜像和 RAOP 音乐。C++ 拆帧、重排与请求重传，解码 16 位 ALAC。Android 的 MediaCodec 和 AudioTrack 负责输出，按 SessionId 绑定 Surface。会话可通过临时 SRP 配对建立独立加密的控制与事件通道，并接收该控制连接协商的 ChaCha20-Poly1305 实时音频。当前缺少原生镜像使用的 FairPlay 媒体密钥协商，收到该请求时返回协议错误。[临时配对](https://openairplay.github.io/airplay-spec/pairing/hkp.html)
 

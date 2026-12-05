@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from ipaddress import IPv4Address
 from pathlib import Path
+import re
 import sys
 import threading
 
@@ -15,6 +16,34 @@ from pyatv.storage.memory_storage import MemoryStorage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from media_fixture import server
+
+
+def use_condensed_playlist(origin, files):
+    from hls_sender import condensed_fixture
+
+    manifest = condensed_fixture(files, "/library%2Fowned?lease=A%2BB")
+
+    class SignedOrigin(origin.RequestHandlerClass):
+        def serve(self, send):
+            if self.path == "/clip.m3u8":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Content-Length", str(len(manifest)))
+                self.end_headers()
+                origin.requests.append((self.path, 0))
+                if send:
+                    self.wfile.write(manifest)
+                return
+            segment = re.fullmatch(
+                r"/library%2Fowned/seq/(\d{3})/name/part\1\.ts\?lease=A%2BB", self.path
+            )
+            if not segment:
+                self.send_error(404)
+                return
+            self.path = f"/part{segment[1]}.ts"
+            super().serve(send)
+
+    origin.RequestHandlerClass = SignedOrigin
 
 
 async def play(args):
@@ -34,6 +63,8 @@ async def play(args):
         receiver, asyncio.get_running_loop(), protocol=Protocol.AirPlay, storage=storage
     )
     origin = server(args.media, host=args.local, peer=args.receiver)
+    if args.condensed:
+        use_condensed_playlist(origin, args.media)
     thread = threading.Thread(target=origin.serve_forever, daemon=True)
     thread.start()
     try:
@@ -43,7 +74,8 @@ async def play(args):
         segments = len([p for p in paths if p.endswith(".ts")])
         assert "/clip.m3u8" in paths and segments >= 2, paths
         print(
-            f"PASS independent pyatv V2 paired, pushed HLS, served {segments} segments to Android and observed playback end"
+            f"PASS independent pyatv V2 paired, pushed HLS, served {segments} "
+            f"{'signed, expanded ' if args.condensed else ''}segments to Android and observed playback end"
         )
     finally:
         origin.shutdown()
@@ -66,6 +98,11 @@ if __name__ == "__main__":
     p.add_argument("local")
     p.add_argument("receiver")
     p.add_argument("media", type=Path)
+    p.add_argument(
+        "--condensed",
+        action="store_true",
+        help="only serve segments at correctly expanded, signed HTTP paths",
+    )
     p.add_argument(
         "--then-audio",
         type=Path,

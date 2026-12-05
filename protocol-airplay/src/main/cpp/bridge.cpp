@@ -1,5 +1,6 @@
 #include "../../../../native/android/callbacks.hpp"
 #include "airplay.hpp"
+#include "hls.hpp"
 #include <android/log.h>
 #include <charconv>
 using castora::airplay::Server;
@@ -10,6 +11,20 @@ void fail(JNIEnv *env) {
         env->ThrowNew(env->FindClass("java/io/IOException"), "AirPlay listener unavailable");
 }
 } // namespace
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_app_castora_airplay_NativeAirPlay_preparePlaylist(JNIEnv *e, jobject, jbyteArray input) {
+    if (!input || e->GetArrayLength(input) > 4 * 1024 * 1024)
+        return nullptr;
+    try {
+        auto text = bytes(e, input);
+        std::string output;
+        if (e->ExceptionCheck() || !castora::airplay::expand_hls_playlist(text, output))
+            return nullptr;
+        return output.empty() ? input : binary(e, output);
+    } catch (const std::exception &) {
+        return nullptr;
+    }
+}
 extern "C" JNIEXPORT jlong JNICALL Java_app_castora_airplay_NativeAirPlay_open(JNIEnv *e, jobject, jstring addr,
                                                                                jint prefix, jbyteArray name,
                                                                                jstring uuid,
