@@ -123,7 +123,7 @@ class MiracastProtocolAdapter internal constructor(
                             val group = event.state.group
                             // Retire old sockets/leases before admitting any source in a replacement group.
                             if (groupKey != group?.key || event.state.failure != null) {
-                                val retired = peers.values.toList()
+                                val retired = peers.values.toTypedArray()
                                 retired.forEach { it.connection?.close(); it.job.cancel() }
                                 retired.forEach { it.job.join() }
                                 peers.clear(); failed.clear()
@@ -253,7 +253,7 @@ class MiracastProtocolAdapter internal constructor(
                         platform.state.value.pendingChannelChange && platform.state.value.group?.peers?.isEmpty() == true) {
                         if (platform.applyPendingChannelIfIdle()) lastAvailable = null
                     }
-                    val available = health.value != ReceiverState.FAILED && peers.size < MAX_SOURCES && capacity.value.videoAvailable
+                    val available = health.value == ReceiverState.LISTENING && peers.size < MAX_SOURCES && capacity.value.videoAvailable
                     if (lastAvailable != available) {
                         runCatching { platform.available(available) }.onFailure {
                             diagnostics.value = it.message; health.value = ReceiverState.FAILED
@@ -296,7 +296,8 @@ class MiracastProtocolAdapter internal constructor(
         val active = scope; scope = null
         // Withdraw availability without tearing down P2P while RTSP still owns a close window.
         runCatching { platform.available(false) }
-        val retiring = peers.values.toList()
+        // An Ended event can remove the last peer while shutdown is taking its snapshot.
+        val retiring = peers.values.toTypedArray()
         retiring.forEach(::disconnectPeer)
         withTimeoutOrNull(1500) { retiring.forEach { it.job.join() } }
         retiring.forEach { it.connection?.close(); it.job.cancel() }

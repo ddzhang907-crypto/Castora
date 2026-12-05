@@ -124,6 +124,7 @@ class CapacityAdvertisementTest {
     }
 
     @Test fun addressReadRunsDuringAdmissionAndRejectionCancelsTheReader() = runBlocking<Unit> {
+        val availability = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
         val reading = CompletableDeferred<Unit>()
         val stopped = CompletableDeferred<Unit>()
         val ended = CompletableDeferred<Unit>()
@@ -132,7 +133,7 @@ class CapacityAdvertisementTest {
         val platform = object : P2pPlatform {
             override val state = MutableStateFlow(P2pState(group))
             override suspend fun start(name: String) = Unit
-            override suspend fun available(value: Boolean) = Unit
+            override suspend fun available(value: Boolean) { availability += value }
             override suspend fun remove(peer: P2pPeer) = Unit
             override suspend fun removeIndividually(peer: P2pPeer) = true
             override suspend fun stop() = Unit
@@ -161,6 +162,10 @@ class CapacityAdvertisementTest {
             withTimeout(5000) { stopped.await(); ended.await() }
             assertTrue(reading.isCompleted)
         } finally { adapter.stop() }
+        assertEquals(ReceiverState.STOPPED, adapter.receiverState.value)
+        val withdrawn = availability.indexOf(false)
+        assertTrue("Available before shutdown", withdrawn > 0)
+        assertFalse("Shutdown must keep the receiver unavailable", true in availability.drop(withdrawn))
     }
 
     @Test fun replacementGroupRetiresOldStartupBeforeReadmittingTheSameDevice() = runBlocking<Unit> {
