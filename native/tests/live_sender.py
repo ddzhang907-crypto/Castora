@@ -35,13 +35,34 @@ def screenshot(serial, path):
     path.write_bytes(data)
 
 
-def stream(local, host, port, clip, serial, output, rotate=None):
+def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=None):
     with ExitStack() as stack:
         c = stack.enter_context(control(host, port))
         timing = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         timing.bind((local, 0))
+        protect_video = protect_audio = lambda data: data
+        media_keys = {}
+        if receiver_key:
+            from fairplay_sender import negotiate
+
+            media_keys, protect_video, protect_audio = negotiate(c, receiver_key)
+            with control(host, port) as other:
+                other.request(
+                    "SETUP",
+                    {
+                        "timingProtocol": "NTP",
+                        "timingPort": timing.getsockname()[1],
+                        **media_keys,
+                    },
+                    expected=403,
+                )
         c.request(
-            "SETUP", {"timingProtocol": "NTP", "timingPort": timing.getsockname()[1]}
+            "SETUP",
+            {
+                "timingProtocol": "NTP",
+                "timingPort": timing.getsockname()[1],
+                **media_keys,
+            },
         )
         _, data = c.request(
             "SETUP",
@@ -96,14 +117,14 @@ def stream(local, host, port, clip, serial, output, rotate=None):
                         )
                         audio.sendto(
                             struct.pack(">BBHII", 0x80, 96, seq % 65536, seq * 352, 77)
-                            + samples,
+                            + protect_audio(samples),
                             (host, tracks[96]["dataPort"]),
                         )
                         seq += 1
                     video.sendall(
                         record(
                             0,
-                            bytes(packet),
+                            protect_video(bytes(packet)),
                             max(0, offset + float(packet.pts * source.time_base)),
                         )
                     )
@@ -120,7 +141,8 @@ def stream(local, host, port, clip, serial, output, rotate=None):
                     )
         c.request("TEARDOWN")
         print(
-            "PASS real socket negotiation, H.264 and stereo samples sent, teardown accepted"
+            f"PASS {'FairPlay, paired AES-CTR video and AES-CBC audio' if receiver_key else 'clear media'} "
+            "socket negotiation, H.264 and stereo samples sent, teardown accepted"
         )
 
 
@@ -132,6 +154,11 @@ if __name__ == "__main__":
     parser.add_argument("--serial")
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument(
+        "--encrypted",
+        action="store_true",
+        help="use synthetic FairPlay vectors and independent AES media encryption",
+    )
+    parser.add_argument(
         "--rotate",
         type=Path,
         help="change to this differently oriented H.264 clip without reconnecting",
@@ -139,7 +166,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.screenshot and not args.serial:
         parser.error("--screenshot requires --serial")
-    port, _ = verify_discovery(args.local, args.receiver, True)
+    port, properties = verify_discovery(args.local, args.receiver, True)
     stream(
         args.local,
         args.receiver,
@@ -148,4 +175,5 @@ if __name__ == "__main__":
         args.serial,
         args.screenshot,
         args.rotate,
+        bytes.fromhex(properties["pk"]) if args.encrypted else None,
     )

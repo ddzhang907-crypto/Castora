@@ -28,10 +28,10 @@ Java_app_castora_airplay_NativeAirPlay_preparePlaylist(JNIEnv *e, jobject, jbyte
 extern "C" JNIEXPORT jlong JNICALL Java_app_castora_airplay_NativeAirPlay_open(JNIEnv *e, jobject, jstring addr,
                                                                                jint prefix, jbyteArray name,
                                                                                jstring uuid,
-                                                                               jstring public_key) {
+                                                                               jstring public_key, jboolean skip_ads) {
     try {
         return reinterpret_cast<jlong>(
-            new Server(ascii(e, addr), prefix, bytes(e, name), ascii(e, uuid), ascii(e, public_key)));
+            new Server(ascii(e, addr), prefix, bytes(e, name), ascii(e, uuid), ascii(e, public_key), skip_ads));
     } catch (const std::exception &) {
         fail(e);
         return 0;

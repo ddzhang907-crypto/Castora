@@ -18,6 +18,7 @@ struct Client {
     bool close = false, awaitAck = false;
     Time::time_point deadline = Time::now() + 5s, ackAt{};
     Pairing pairing;
+    FairPlay fairplay;
     TransientPair hap;
     RecordCipher cipher;
 };
@@ -116,7 +117,7 @@ struct Server::Impl {
     std::mt19937 rng{std::random_device{}()};
     Time::time_point nextHapChallenge{};
     Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
-         const std::string &public_key)
+         const std::string &public_key, bool skipYoutubeAds)
         : transport(ip) {
         require(prefix >= 1 && prefix <= 32, "Invalid interface prefix");
         auto addr = address(ip, 0);
@@ -147,7 +148,7 @@ struct Server::Impl {
         int hops = 255;
         option(udp.s, IPPROTO_IP, IP_MULTICAST_TTL, hops);
         initial = id = identity(display, uuid, ip, port, public_key);
-        control = std::make_unique<Control>(id);
+        control = std::make_unique<Control>(id, skipYoutubeAds);
         next = Time::now() + std::chrono::milliseconds(rng() % 251);
     }
     ~Impl() {
@@ -329,12 +330,14 @@ struct Server::Impl {
             } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
                 r = {403};
                 c.close = true;
+            } else if (req.path == "/fp-setup" && id.profile.has_raop()) {
+                r = transport.owns(c.fd.s) ? Reply{455} : c.fairplay.handle(req);
             } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
                        (req.method == "ANNOUNCE" || req.method == "SETUP" || req.method == "TEARDOWN" ||
                         req.method == "RECORD" || (req.method == "POST" && req.path == "/feedback") ||
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" ||
                         req.method == "SET_PARAMETER")) {
-                r = transport.request(req, c.fd.s, c.peer, live, c.hap.events);
+                r = transport.request(req, c.fd.s, c.peer, live, c.hap.events, &c.fairplay, c.pairing.shared(), crypto);
                 if (r.code == 200) transport.identifyRemote(req, c.fd.s, c.peer);
             } else {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
@@ -390,7 +393,7 @@ struct Server::Impl {
               const LiveBackend &live, const ResourceBackend &resources) {
         dns();
         if (Time::now() >= mediaTick) {
-            control->tick(b);
+            control->tick(b, resources);
             mediaTick = Time::now() + 200ms;
         }
         fd_set reads, writes;
@@ -462,8 +465,8 @@ struct Server::Impl {
     }
 };
 Server::Server(const std::string &ip, int prefix, std::string name, const std::string &uuid,
-               const std::string &public_key)
-    : impl_(std::make_unique<Impl>(ip, prefix, std::move(name), uuid, public_key)) {}
+               const std::string &public_key, bool skipYoutubeAds)
+    : impl_(std::make_unique<Impl>(ip, prefix, std::move(name), uuid, public_key, skipYoutubeAds)) {}
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }

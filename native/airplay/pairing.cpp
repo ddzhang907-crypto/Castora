@@ -25,6 +25,7 @@ Reply Pairing::handle(const Request &r, const Identity &id, const Crypto &crypto
             cipher_.clear();
             peer_.clear();
             transcript_.clear();
+            shared_.clear();
             awaitingFreshChallenge_ = true;
         }
         keyFetched_ = true;
@@ -47,6 +48,7 @@ Reply Pairing::handle(const Request &r, const Identity &id, const Crypto &crypto
         peer_ = body.substr(36);
         transcript_ = client + pub;
         cipher_ = std::move(cipher);
+        shared_ = std::move(shared);
         awaitingFreshChallenge_ = false;
         return {200, pub + encrypted, "application/octet-stream"};
     }
@@ -57,6 +59,7 @@ Reply Pairing::handle(const Request &r, const Identity &id, const Crypto &crypto
     cipher_.clear();
     verified_ = plain.size() == 128 &&
                 crypto(Primitive::Verify, peer_, transcript_ + plain.substr(64)) == std::string(1, '\1');
+    if (!verified_) { std::fill(shared_.begin(), shared_.end(), 0); shared_.clear(); }
     return verified_ ? Reply{} : Reply{403};
 }
 } // namespace castora::airplay

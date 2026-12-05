@@ -1,5 +1,6 @@
 #include "tracks.hpp"
 #include "alac.hpp"
+#include "fairplay.hpp"
 #include <algorithm>
 #include <array>
 
@@ -56,7 +57,13 @@ bool configuration(const std::string &data, int &nalWidth, std::string &annex) {
     return true;
 }
 } // namespace
-Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBackend &live, bool secure) {
+bool Tracks::setMediaKey(const std::string &keyIv) {
+    if (keyIv.size() != 32 || (any() && keyIv != mediaKeyIv_)) return false;
+    mediaKeyIv_ = keyIv;
+    return true;
+}
+Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBackend &live, bool secure,
+                        const Crypto &crypto) {
     if (!live.sample || !live.open)
         return {501};
     if (streams.kind != V::Array || streams.array.empty() || streams.array.size() > 2)
@@ -73,7 +80,7 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
             return {461};
         const auto type = number(s, "type");
         if (auto key = s.get("shk")) {
-            if (!secure || type != 96 || key->kind != V::Data || key->bytes.size() != 32)
+            if (!secure || !mediaKeyIv_.empty() || type != 96 || key->kind != V::Data || key->bytes.size() != 32)
                 return {461};
             if (audio() && key->bytes != audioKey_)
                 return {455};
@@ -118,9 +125,19 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
     Fd videoFd, audioFd, controlFd;
     uint16_t vp = 0, ap = 0, cp = 0;
     if (wantVideo && !mirror()) {
+        std::string cipher;
+        if (!mediaKeyIv_.empty()) {
+            if (!crypto) return {503};
+            auto key = crypto(Primitive::Sha512, "AirPlayStreamKey" + std::to_string(id) + mediaKeyIv_.substr(0, 16), {});
+            auto iv = crypto(Primitive::Sha512, "AirPlayStreamIV" + std::to_string(id) + mediaKeyIv_.substr(0, 16), {});
+            if (key.size() != 64 || iv.size() != 64) return {503};
+            cipher = key.substr(0, 16) + iv.substr(0, 16);
+        }
         videoFd = endpoint(ip, SOCK_STREAM, vp);
         if (videoFd.s == invalid)
             return {503};
+        mirrorKeyIv_ = std::move(cipher);
+        videoOffset_ = 0;
     }
     if (wantAudio && !audio()) {
         audioFd = endpoint(ip, SOCK_DGRAM, ap);
@@ -181,6 +198,9 @@ void Tracks::remove(uint64_t type, const LiveBackend &live) {
         mirrorListen_ = Fd{};
         records_.clear();
         config_.clear();
+        std::fill(mirrorKeyIv_.begin(), mirrorKeyIv_.end(), 0);
+        mirrorKeyIv_.clear();
+        videoOffset_ = 0;
     }
     if (type == 96 && audio()) {
         std::fill(audioKey_.begin(), audioKey_.end(), 0);
@@ -210,7 +230,7 @@ void Tracks::watch(fd_set &r, Socket &top) const {
             top = std::max(top, fd);
         }
 }
-bool Tracks::videoIn(const char *bytes, size_t n, const LiveBackend &live) {
+bool Tracks::videoIn(const char *bytes, size_t n, const LiveBackend &live, const Crypto &crypto) {
     records_.append(bytes, n);
     size_t p = 0;
     while (records_.size() - p >= 128) {
@@ -233,6 +253,12 @@ bool Tracks::videoIn(const char *bytes, size_t n, const LiveBackend &live) {
                 !live.sample(SampleFormat::AvcConfig, config_.data(), config_.size(), pts, 0, 0))
                 return false;
         } else if (type == 0) {
+            std::string plain;
+            if (!mirrorKeyIv_.empty()) {
+                plain.assign(payload, len);
+                if (!mirror_decrypt(crypto, mirrorKeyIv_, videoOffset_, plain)) return false;
+                payload = plain.data();
+            }
             if (config_.empty() || start(live) != 200)
                 return false;
             std::string frame;
@@ -328,6 +354,12 @@ bool Tracks::enqueue(const sockaddr_in &peer, char *data, size_t size, const Liv
         authenticated += plain;
         data = authenticated.data();
         size = authenticated.size();
+    } else if (!mediaKeyIv_.empty()) {
+        if (!crypto || (data[0] & 63) != 0) return true;
+        const size_t encrypted = (size - 12) & ~size_t(15);
+        auto plain = crypto(Primitive::AesCbc, mediaKeyIv_, std::string(data + 12, encrypted));
+        if (plain.size() != encrypted) return false;
+        std::copy(plain.begin(), plain.end(), data + 12);
     }
     const auto seq = static_cast<uint16_t>(be(data + 2, 2));
     const int gap = haveRtp_ ? static_cast<int16_t>(seq - expectedSeq_) : 0;
@@ -404,7 +436,7 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live, const Crypto
                     return false;
                 if (n < 0)
                     break;
-                if (!videoIn(buf, n, live))
+                if (!videoIn(buf, n, live, crypto))
                     return false;
                 lastMedia_ = Time::now();
             }

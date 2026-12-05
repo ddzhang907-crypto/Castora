@@ -66,6 +66,10 @@ internal fun loadIdentity(context: Context): InstallationIdentity {
                         init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, 0, 16, "AES"), IvParameterSpec(key, 16, 16))
                         doFinal(data)
                     }
+                    11 -> Cipher.getInstance("AES/CBC/NoPadding").run {
+                        init(Cipher.DECRYPT_MODE, SecretKeySpec(key, 0, 16, "AES"), IvParameterSpec(key, 16, 16))
+                        doFinal(data)
+                    }
                     5 -> ByteArray(key.single().toInt().coerceIn(1, 64)).also(random::nextBytes)
                     6, 7 -> srpMath(op, key, data)
                     8 -> Mac.getInstance("HmacSHA512").run {

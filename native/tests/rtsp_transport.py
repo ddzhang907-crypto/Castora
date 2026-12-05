@@ -11,12 +11,12 @@ class Rtsp:
         self.stream = stream
         self.sequence = 0
 
-    def request(self, method, body=b"", *, expected=200, headers=None):
+    def request(self, method, body=b"", *, expected=200, headers=None, path="rtsp://receiver/session"):
         self.sequence += 1
         if isinstance(body, dict):
             body = plistlib.dumps(body, fmt=plistlib.FMT_BINARY)
         fields = {"CSeq": str(self.sequence), "Content-Length": str(len(body)), **(headers or {})}
-        wire = f"{method} rtsp://receiver/session RTSP/1.0\r\n"
+        wire = f"{method} {path} RTSP/1.0\r\n"
         self.sock.sendall((wire + "".join(f"{k}: {v}\r\n" for k,v in fields.items()) + "\r\n").encode() + body)
         status = self.stream.readline(256).split()
         assert len(status) >= 2 and int(status[1]) == expected, (method, status)
@@ -41,7 +41,7 @@ def verify_transport(local, host, port):
         timing.bind((local,0))
         timing.settimeout(5)
         params = {"timingProtocol":"NTP","timingPort":timing.getsockname()[1]}
-        c.request("SETUP", {**params, "ekey":b"unavailable"}, expected=501)
+        c.request("SETUP", {**params, "ekey":b"unavailable"}, expected=400)
         c.request("SETUP", {**params, "timingProtocol":"PTP"}, expected=461)
         headers, data = c.request("SETUP", params)
         session = headers["session"]

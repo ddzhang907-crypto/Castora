@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(castora_native LANGUAGES CXX)
+project(castora_native LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -15,7 +15,9 @@ set_target_properties(castora_dlna PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(castora_dlna PUBLIC dlna PRIVATE third_party/tinyxml2)
 add_library(castora_airplay STATIC airplay/discovery.cpp airplay/mdns.cpp airplay/control.cpp airplay/server.cpp
     airplay/info.cpp airplay/pairing.cpp airplay/plist.cpp airplay/transport.cpp airplay/tracks.cpp airplay/music.cpp airplay/alac.cpp
-    airplay/remote_command.cpp airplay/sdp.cpp airplay/hap.cpp airplay/dacp.cpp airplay/hls.cpp)
+    airplay/remote_command.cpp airplay/sdp.cpp airplay/hap.cpp airplay/dacp.cpp airplay/hls.cpp airplay/fairplay.cpp airplay/ads.cpp
+    third_party/playfair/playfair.c third_party/playfair/omg_hax.c third_party/playfair/hand_garble.c
+    third_party/playfair/modified_md5.c third_party/playfair/sap_hash.c)
 set_target_properties(castora_airplay PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(castora_airplay PUBLIC airplay)
 if(WIN32)
@@ -43,7 +45,7 @@ else()
     add_test(NAME dlna_wire COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dlna_wire.py $<TARGET_FILE:dlna_host>)
     set_tests_properties(dlna_wire PROPERTIES TIMEOUT 35)
     add_executable(airplay_host tests/airplay_host.cpp)
-    add_executable(airplay_test tests/airplay_test.cpp)
+    add_executable(airplay_test tests/airplay_test.cpp tests/airplay_ads_test.cpp tests/fairplay_test.cpp)
     target_compile_definitions(airplay_test PRIVATE CASTORA_TEST_FILES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(airplay_test PRIVATE castora_airplay)
     add_test(NAME airplay_control COMMAND airplay_test)

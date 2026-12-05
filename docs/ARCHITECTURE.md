@@ -96,7 +96,11 @@ AirPlay 的 DNS-SD、mDNS、HTTP/RTSP 监听和设备信息由 C++ 提供。首�
 
 视频 URL 与 DLNA 通过 `UrlSessions` 竞争同一播放名额。Media3 直接读普通 HTTP(S) 媒体。对于发送端持有的 `mlhls` 和 `nfhls` 播放列表，C++ 通过 PTTH 请求资源并校对会话、请求编号和 URL，Android 的 DataSource 将响应交给播放器。两种来源的 HLS 清单在进入播放器前都由同一个 C++ 函数处理 YouTube 缩写分片地址，保留签名参数与原始时间轴。换片或断开会取消待取资源。进度、自然结束与换片通知源自当前播放项的真实状态。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
 
-内部接收配置支持 RTSP/NTP 会话、明文 H.264 镜像和 RAOP 音乐。C++ 拆帧、重排与请求重传，解码 16 位 ALAC。Android 的 MediaCodec 和 AudioTrack 负责输出，按 SessionId 绑定 Surface。会话可通过临时 SRP 配对建立独立加密的控制与事件通道，并接收该控制连接协商的 ChaCha20-Poly1305 实时音频。当前缺少原生镜像使用的 FairPlay 媒体密钥协商，收到该请求时返回协议错误。[临时配对](https://openairplay.github.io/airplay-spec/pairing/hkp.html)
+内部接收配置支持 RTSP/NTP 会话、H.264 镜像和 RAOP 音乐。C++ 拆帧、重排与请求重传，解码 16 位 ALAC。Android 的 MediaCodec 和 AudioTrack 负责输出，按 SessionId 绑定 Surface。会话可通过临时 SRP 配对建立独立加密的控制与事件通道，并接收该控制连接协商的 ChaCha20-Poly1305 实时音频。[临时配对](https://openairplay.github.io/airplay-spec/pairing/hkp.html)
+
+2026-12-05 负责人批准复用最小公开 PlayFair 源码并保留 GPL 许可证。`/fp-setup` 的消息校验、连接内握手状态、密钥派生与媒体管线由 Castora 实现；媒体密钥变换使用 [固定版本 PlayFair](../native/third_party/playfair/README.md)，没有 XCast 本地构建依赖。握手及临时配对材料限于当前控制连接。视频 AES-CTR 偏移连续跨帧，音频 AES-CBC 按 RTP 包处理，使用 Android 标准密码运算。公开源码许可证及回复常量的 LGPL 声明随 APK 保存。自动化加密发送端已用于实体接收端验证，Apple 原生发送端兼容性仍须实测。
+
+YouTube 虚拟 HLS 的可选兼容策略独立于播放器状态。仅在发送端明确标识为 YouTube 且内部 `receiver` 设置 `youtube_ad_skip=true` 时启用，默认关闭，不增加界面开关。参考 XCast 历史策略，以缺少缩写标记的清单作为广告候选，通过反向资源请求重取主清单；最多三秒或十六次探测，失败则交还原清单正常播放。临时协议进度不写入 UI 或核心播放状态。该启发式不等于通用广告识别，需由真实 YouTube 版本验证。
 
 独立音乐优先使用发送端报告的 RTP 曲目进度。拖动进度条后，接收端通过当前事件通道提交绝对时间，由发送端确认并回报位置。DACP 仅连接当前来源端发布的匹配服务，使用本次会话的 Active-Remote。来源端提供有效状态且明确支持暂停和继续时，core 才把这些操作开放给对应会话。缺少 RTP 曲目进度时可用来源端的 DACP 时长和剩余时间。
 

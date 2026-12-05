@@ -200,7 +200,7 @@ def verify(port, mirror):
                     and peer["deviceID"] == txt["deviceid"]
                     and peer["name"] == "Castora Wire Test"
                 )
-    http("POST", "/fp-setup", expected=501)
+    http("POST", "/fp-setup", expected=400 if mirror else 501)
     http("POST", "/pair-verify", expected=501)
     http("SETUP", "/stream", expected=501)
     with socket.create_connection((ip, port), timeout=4) as reverse, reverse.makefile("rb") as stream:

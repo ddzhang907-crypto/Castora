@@ -1,2 +1,6 @@
 Castora uses AndroidX Media3 (The Android Open Source Project), OkHttp and Okio (Square) under the Apache License, Version 2.0. See Apache-2.0.txt and the notices in the distributed libraries.
-TinyXML-2 11.0.0 is distributed under the zlib-style license in TinyXML-2.txt. Copyright Lee Thomason and contributors. The protocol implementation does not link XCast, pupnp or UxPlay.
+TinyXML-2 11.0.0 is distributed under the zlib-style license in TinyXML-2.txt. Copyright Lee Thomason and contributors.
+
+AirPlay media-key negotiation includes PlayFair's public C transform and tables from FDH2/UxPlay revision df67c212a433cf6dda3676dd40c097900d24e645, under GPL-3.0. Response constants retain Copyright (C) 2018 Juho Vähä-Herttua, LGPL-2.1-or-later. See PlayFair-GPL-3.0.txt and PlayFair-LGPL-2.1.txt.
+Upstream source: https://github.com/FDH2/UxPlay/tree/df67c212a433cf6dda3676dd40c097900d24e645/lib/playfair
+Castora's source, local arithmetic fixes, provenance and build instructions are in native/third_party/playfair and native/CMakeLists.txt. No XCast or UxPlay server is linked.

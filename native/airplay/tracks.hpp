@@ -6,7 +6,9 @@ namespace castora::airplay {
 net::Fd endpoint(const std::string &ip, int type, uint16_t &port);
 class Tracks {
   public:
-    Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live, bool secure=false);
+    Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live,
+                    bool secure=false, const Crypto & = {});
+    bool setMediaKey(const std::string &keyIv);
     bool mirror() const { return mirrorListen_.s != net::invalid; }
     bool audio() const { return audio_.s != net::invalid; }
     bool any() const { return mirror() || audio(); }
@@ -35,7 +37,9 @@ class Tracks {
     int ct_ = 0, rate_ = 44100, channels_ = 2, samplesPerFrame_ = 352, nalWidth_ = 4;
     std::string records_, config_;
     std::string audioKey_;
-    bool videoIn(const char *, size_t, const LiveBackend &);
+    std::string mediaKeyIv_, mirrorKeyIv_;
+    uint64_t videoOffset_ = 0;
+    bool videoIn(const char *, size_t, const LiveBackend &, const Crypto &);
     bool audioIn(char *, size_t, const LiveBackend &);
     bool enqueue(const sockaddr_in &,char *,size_t,const LiveBackend &,const Crypto &);
     bool drainAudio(const LiveBackend &);

@@ -6,12 +6,14 @@
 #include "music.hpp"
 #include "remote_command.hpp"
 #include "dacp.hpp"
+#include "fairplay.hpp"
 
 namespace castora::airplay {
 class Transport {
   public:
     explicit Transport(std::string ip) : ip_(std::move(ip)) {}
-    Reply request(const Request &r, net::Socket control, const std::string &peer, const LiveBackend &live, const RecordKeys & = {});
+    Reply request(const Request &r, net::Socket control, const std::string &peer, const LiveBackend &live,
+                  const RecordKeys & = {}, const FairPlay * = nullptr, const std::string &shared = {}, const Crypto & = {});
     void watch(fd_set &reads, net::Socket &top) const;
     void poll(const LiveBackend &live, const Crypto &crypto);
     void disconnected(net::Socket control, const LiveBackend &live);
@@ -40,7 +42,7 @@ class Transport {
     RecordKeys eventKeys_;
     bool secureEventUsed_=false;
     Reply setup(const plist::Value &body, net::Socket control, const std::string &peer,
-                const LiveBackend &live);
+                const LiveBackend &live, const FairPlay * = nullptr, const std::string &shared = {}, const Crypto & = {});
     void reset(const LiveBackend &live);
 };
 } // namespace castora::airplay

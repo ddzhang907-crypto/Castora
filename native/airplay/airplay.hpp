@@ -53,6 +53,7 @@ struct Selection {
     double start = 0;
     std::string session, item;
     bool seconds = false;
+    std::optional<bool> youtube;
 };
 std::optional<Selection> selection(const Request &);
 struct Reply {
@@ -62,7 +63,7 @@ struct Reply {
     std::string headers;
 };
 // Platform crypto operates on bytes only. Connection state and the signed transcript belong to C++.
-enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr, Random, SrpPublic, SrpShared, Mac512, Seal, Open };
+enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr, Random, SrpPublic, SrpShared, Mac512, Seal, Open, AesCbc };
 using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
 using StageTrace = std::function<void(const char *, int)>;
 enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld };
@@ -92,22 +93,44 @@ struct ResourceBackend {
     std::function<int(uint64_t, const std::string &, int, const std::string &, const std::string &)> deliver;
     std::function<void()> retry;
 };
+class AdSkip {
+  public:
+    void reset(bool enabled = false, std::string root = {});
+    std::optional<ResourceRead> take(const ResourceBackend &, Time::time_point now = Time::now());
+    std::optional<int> deliver(uint64_t id, const std::string &url, int code, const std::string &range,
+                               const std::string &data, const ResourceBackend &, Time::time_point now = Time::now());
+    void poll(const ResourceBackend &, Time::time_point now = Time::now());
+    int64_t position(Time::time_point now = Time::now()) const;
+  private:
+    void inspect(const std::string &url, const std::string &data, const ResourceBackend &, Time::time_point);
+    void finish(const ResourceBackend &, bool useRefreshed);
+    void fetch(std::string url);
+    std::string root_, original_, refreshed_;
+    std::optional<ResourceRead> held_, request_;
+    std::deque<std::pair<uint64_t, std::string>> completed_;
+    uint64_t next_ = uint64_t(1) << 62;
+    int originalCode_ = 0;
+    unsigned attempts_ = 0;
+    bool enabled_ = false, sent_ = false, skipping_ = false;
+    Time::time_point deadline_{}, started_{};
+};
 class Pairing {
   public:
     Reply handle(const Request &, const Identity &, const Crypto &);
     bool pending() const { return awaitingFreshChallenge_ || !cipher_.empty(); }
     bool verified() const { return verified_; }
+    std::string shared() const { return verified_ ? shared_ : std::string{}; }
 
   private:
-    std::string cipher_, transcript_, peer_;
+    std::string cipher_, transcript_, peer_, shared_;
     bool verified_ = false, keyFetched_ = false, awaitingFreshChallenge_ = false;
 };
 class Control {
   public:
-    explicit Control(Identity id) : identity_(std::move(id)) {}
+    explicit Control(Identity id, bool skipYoutubeAds = false) : identity_(std::move(id)), skipYoutubeAds_(skipYoutubeAds) {}
     void renamed(const Identity &id) { identity_ = id; }
     Reply serve(const Request &, const std::string &peer, media::Backend &, const ResourceBackend & = {});
-    void tick(media::Backend &);
+    void tick(media::Backend &, const ResourceBackend & = {});
     std::string event(const std::string &owner) const;
     std::string resourceEvent(const std::string &owner, const ResourceBackend &);
     std::string itemEvent(const std::string &owner);
@@ -123,13 +146,16 @@ class Control {
     std::deque<std::pair<std::string,std::string>> notices_;
     std::map<std::string,std::string> properties_;
     bool itemEnded_=false;
+    const bool skipYoutubeAds_;
+    bool youtube_ = false;
+    AdSkip ads_;
     void notice(const std::string &field,const std::string &value,const std::string &reason = {});
     media::Playback snapshot_;
 };
 class Server {
   public:
     Server(const std::string &ip, int prefix, std::string name, const std::string &uuid,
-           const std::string &public_key);
+           const std::string &public_key, bool skipYoutubeAds = false);
     ~Server();
     int port() const;
     bool ready() const;

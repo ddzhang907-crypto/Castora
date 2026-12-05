@@ -90,7 +90,8 @@ internal class Receiving(private val app: Context) {
                     val output = playback.bind(route.network, local, lan.prefix)
                     binding = DlnaBinding(lan, name, identity, output)
                     airBinding =
-                        AirPlayBinding(lan.address, lan.prefix, lan.wifi, name, identity, output, playback.live)
+                        AirPlayBinding(lan.address, lan.prefix, lan.wifi, name, identity, output, playback.live,
+                            skipYoutubeAds = prefs.getBoolean("youtube_ad_skip", false))
                     try {
                         receiver.start(choice.protocols)
                         awaitCancellation()

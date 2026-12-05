@@ -12,6 +12,8 @@
 #include <iostream>
 #include <stdexcept>
 using namespace castora::airplay;
+void check_ads();
+void check_fairplay();
 static void expect(bool ok, const char *what) {
     if (!ok)
         throw std::runtime_error(what);
@@ -173,6 +175,8 @@ static void check_condensed_hls() {
     expect(!expand_hls_playlist(oversized, output), "bounded expanded manifest");
 }
 int main() {
+    check_ads();
+    check_fairplay();
     check_condensed_hls();
     check_remote_seek();
     for(unsigned channels:{1u,2u}){

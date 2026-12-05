@@ -28,13 +28,14 @@ def condensed_fixture(files, base):
     ).encode()
 
 
-def exercise(host, port, files, serial, screenshot):
+def exercise(host, port, files, serial, screenshot, ad_case=None):
     sid = str(uuid.uuid4())
     root = "mlhls://localhost/master.m3u8?item=owned&quality=source"
     seen = set()
     stopping = threading.Event()
     ended = threading.Event()
     stale = []
+    intro = {"roots": 0, "probes": 0, "first_segment": None, "started": None}
 
     def request(path, body=None, expected=200, session=sid, method=None):
         with closing(HTTPConnection(host, port, timeout=5)) as http:
@@ -81,19 +82,42 @@ def exercise(host, port, files, serial, screenshot):
             parsed = urlsplit(url)
             name = parsed.path.rsplit("/", 1)[1]
             assert packet["FCUP_Response_Headers"]["X-Playback-Session-Id"] == sid
+            probing = packet["FCUP_Response_RequestID"] >= 1 << 62
+            testing_intro = ad_case and not ended.is_set()
+            if testing_intro:
+                intro["probes"] += int(probing)
             if url == root:
+                if testing_intro:
+                    intro["roots"] += 1
+                    if intro["started"] is None:
+                        intro["started"] = time.monotonic()
+                    if probing:
+                        clock = request("/playback-info")
+                        assert clock["duration"] == 10 and clock["rate"] == 1, clock
+                        if ad_case == "timeout":
+                            continue  # Acknowledged reverse event, lost resource response.
                 payload = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nhttp://localhost/castora/clip.m3u8\n"
             elif name == "clip.m3u8":
-                payload = condensed_fixture(
-                    files, "http://localhost/media%2Fid?lease=a%2Bb"
-                )
+                if testing_intro and (ad_case != "skip" or intro["roots"] < 3):
+                    payload = (files / "clip.m3u8").read_bytes()
+                else:
+                    payload = condensed_fixture(
+                        files, "http://localhost/media%2Fid?lease=a%2Bb"
+                    )
             else:
                 number = re.fullmatch(r"part(\d{3})\.ts", name)
-                assert (
-                    number
-                    and parsed.path == f"/media%2Fid/seq/{number[1]}/name/{name}"
-                    and parsed.query == "lease=a%2Bb"
-                ), url
+                assert number, url
+                if testing_intro and ad_case != "skip":
+                    assert parsed.path == f"/castora/{name}" and not parsed.query, url
+                else:
+                    assert (
+                        parsed.path == f"/media%2Fid/seq/{number[1]}/name/{name}"
+                        and parsed.query == "lease=a%2Bb"
+                    ), url
+                if testing_intro and intro["first_segment"] is None:
+                    intro["first_segment"] = time.monotonic()
+                    if ad_case == "skip":
+                        assert intro["roots"] == 3, intro
                 payload = (files / name).read_bytes()
             params = {
                 "FCUP_Response_URL": url,
@@ -143,6 +167,15 @@ def exercise(host, port, files, serial, screenshot):
                         "Content-Location": root,
                         "uuid": "owned-intro",
                         "Start-Position-Seconds": 15.0,
+                        **(
+                            {
+                                "clientBundleID": "app.castora.fixture"
+                                if ad_case == "other"
+                                else "com.google.ios.youtube"
+                            }
+                            if ad_case
+                            else {}
+                        ),
                     },
                 )
                 if not ended.wait(13):
@@ -150,6 +183,18 @@ def exercise(host, port, files, serial, screenshot):
                         task.result()
                     raise AssertionError(
                         ("sender did not receive the real end-of-item event", seen)
+                    )
+                if ad_case:
+                    elapsed = intro["first_segment"] - intro["started"]
+                    if ad_case in ("disabled", "other"):
+                        assert intro["probes"] == 0 and intro["roots"] == 1, intro
+                    elif ad_case == "timeout":
+                        assert intro["probes"] == 2 and 2.7 <= elapsed < 7, intro
+                    else:
+                        assert intro["roots"] == 3 and intro["probes"] == 5, intro
+                    print(
+                        f"PASS ad preflight {ad_case}: {intro['roots']} root reads, "
+                        f"{intro['probes']} probes, first real segment at {elapsed:.2f}s"
                     )
                 request("/rate?value=1", method="POST")
                 assert request("/getProperty?enableTrack") is None
@@ -226,8 +271,15 @@ if __name__ == "__main__":
     p.add_argument("fixtures", type=Path)
     p.add_argument("--serial")
     p.add_argument("--screenshot", type=Path)
+    p.add_argument(
+        "--ad-case",
+        choices=("skip", "timeout", "disabled", "other"),
+        help="Use owned ad/main fixtures; receiver's internal option must be enabled except for disabled",
+    )
     args = p.parse_args()
     if args.screenshot and not args.serial:
         p.error("--screenshot requires --serial")
     port, _ = verify_discovery(args.local, args.receiver, True)
-    exercise(args.receiver, port, args.fixtures, args.serial, args.screenshot)
+    exercise(
+        args.receiver, port, args.fixtures, args.serial, args.screenshot, args.ad_case
+    )

@@ -10,11 +10,12 @@ import java.nio.ByteBuffer
 internal class InstallationIdentity(val publicKey: String, val compute: (Int, ByteArray, ByteArray) -> ByteArray)
 
 data class AirPlayBinding(val address: String, val prefix: Int, val wifi: Boolean, val name: String,
-                          val uuid: UUID, val playback: UrlPlayback, val live: LivePlayback? = null)
+                          val uuid: UUID, val playback: UrlPlayback, val live: LivePlayback? = null,
+                          val skipYoutubeAds: Boolean = false)
 
 internal object NativeAirPlay {
     init { System.loadLibrary("castora_airplay_jni") }
-    external fun open(address: String, prefix: Int, name: ByteArray, uuid: String, publicKey: String): Long
+    external fun open(address: String, prefix: Int, name: ByteArray, uuid: String, publicKey: String, skipYoutubeAds: Boolean): Long
     external fun pump(handle: Long, callback: AirPlayCallbacks): Boolean
     external fun close(handle: Long)
     external fun preparePlaylist(bytes: ByteArray): ByteArray?
@@ -32,7 +33,7 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
             lock?.acquire()
             try {
                 val native = NativeAirPlay.open(config.address, config.prefix, config.name.encodeToByteArray(),
-                    config.uuid.toString(), identity.publicKey)
+                    config.uuid.toString(), identity.publicKey, config.skipYoutubeAds)
                 val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"), identity,
                     LiveSessions(input, config.live))
                 try {

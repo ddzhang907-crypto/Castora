@@ -13,7 +13,7 @@ $ctest = Join-Path $bin $(if ($env:OS -eq 'Windows_NT') { 'ctest.exe' } else { '
 $build = Join-Path $root 'build/harness/native-host'
 $options = @('-S', (Join-Path $root 'native'), '-B', $build)
 if ($env:OS -eq 'Windows_NT') { $options += @('-G','Visual Studio 17 2022','-A','x64') }
-else { $options += @('-DCMAKE_BUILD_TYPE=Debug','-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer') }
+else { $options += @('-DCMAKE_BUILD_TYPE=Debug','-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer','-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer') }
 & $cmake @options
 if ($LASTEXITCODE) { throw 'Native Host configuration failed' }
 $targets = @()

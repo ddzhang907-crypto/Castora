@@ -97,6 +97,8 @@ Selection read_item(const plist::Value &root) {
     s.url = text("content-location");
     s.session = text("x-apple-session-id");
     s.item = text("uuid");
+    if (fields.count("clientbundleid")) s.youtube = text("clientbundleid") == "com.google.ios.youtube";
+    else if (fields.count("clientprocname")) s.youtube = text("clientprocname") == "YouTube";
     s.seconds = fields.count("start-position-seconds") != 0;
     auto pos = fields.find(s.seconds ? "start-position-seconds" : "start-position");
     if (pos != fields.end()) {
@@ -203,7 +205,8 @@ std::string Control::client(const Request &r, const std::string &peer) {
         return {};
     return peer + "|" + id;
 }
-void Control::tick(media::Backend &b) {
+void Control::tick(media::Backend &b, const ResourceBackend &resources) {
+    if (resources.deliver) ads_.poll(resources);
     snapshot_ = b.playback();
     if (!owner_.empty() && !itemEnded_ && snapshot_.state == media::State::Ended) {
         notice("type", "itemPlayedToEnd");
@@ -220,6 +223,8 @@ void Control::tick(media::Backend &b) {
         uri_.clear();
         initial_ = 0;
         properties_.clear();
+        ads_.reset();
+        youtube_ = false;
     }
     if (initial_ > 0 && snapshot_.seekable && snapshot_.duration > 0) {
         auto offset =
@@ -234,8 +239,9 @@ std::string Control::event(const std::string &keyId) const {
         return {};
     if (keyId == owner_ && itemEnded_ && !item_.empty())
         return {};
+    const auto state = ads_.position() >= 0 ? "playing" : eventState(snapshot_);
     auto body = key("category", string("video")) +
-                key("state", string(keyId == owner_ ? eventState(snapshot_) : "stopped"));
+                key("state", string(keyId == owner_ ? state : "stopped"));
     if (keyId == owner_ && !item_.empty())
         body += key("uuid", string(item_)) + key("sessionID", integer(playerId_));
     return xml_plist(body);
@@ -265,7 +271,7 @@ std::string Control::itemEvent(const std::string &who) {
 std::string Control::resourceEvent(const std::string &who, const ResourceBackend &resources) {
     if (!resources.take || who != owner_ || !virtual_url(uri_))
         return {};
-    auto request = resources.take();
+    auto request = ads_.take(resources);
     if (!request)
         return {};
     auto headers = key("X-Playback-Session-Id", string(who.substr(who.find('|') + 1)));
@@ -391,7 +397,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
                     range = headers->string("content-range");
                 if (range.size() > 127 || !resources.deliver)
                     return {400};
-                int result = resources.deliver(id->integer, uri, code, range, data ? data->bytes : "");
+                auto intercepted = ads_.deliver(id->integer, uri, code, range, data ? data->bytes : "", resources);
+                int result = intercepted ? *intercepted : resources.deliver(id->integer, uri, code, range, data ? data->bytes : "");
                 if (result != 200)
                     return {result};
                 return info(key("errorCode", "<integer>0</integer>"));
@@ -435,6 +442,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
                                                                              : "";
             if (auto code = b.command({Action::Load, s->url, mime}))
                 return {code};
+            youtube_ = s->youtube.value_or(owner_ == who && youtube_);
+            ads_.reset(skipYoutubeAds_ && youtube_ && virtual_url(s->url), s->url);
             if (!itemEnded_)
                 notice("type", "itemRemoved");
             properties_.clear();
@@ -475,7 +484,12 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             return info(key("readyToPlay", flag(false)));
         return {410};
     }
-    auto &p = snapshot_;
+    auto p = snapshot_;
+    const auto adPosition = ads_.position();
+    if (adPosition >= 0 && (path == "/scrub" || path == "/playback-info") && r.method == "GET") {
+        // XCast's bounded compatibility clock is only reported on the protocol connection.
+        p.state = State::Playing; p.position = adPosition; p.duration = 10000; p.seekable = false;
+    }
     if (path == "/rate" && r.method == "POST") {
         auto n = query.rfind("value=", 0) == 0 ? decimal(query.substr(6)) : std::nullopt;
         if (!n || (*n != 0 && *n != 1))

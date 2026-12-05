@@ -62,21 +62,36 @@ void Transport::disconnected(Socket control, const LiveBackend &live) {
         reset(live);
 }
 Reply Transport::setup(const plist::Value &body, Socket control, const std::string &peer,
-                       const LiveBackend &live) {
+                       const LiveBackend &live, const FairPlay *fairplay, const std::string &shared, const Crypto &crypto) {
     using V = plist::Value;
     if (body.kind != V::Dict)
         return {400};
     if (owner_ != invalid && !owns(control))
         return {453};
-    if (body.get("ekey") || body.get("eiv") || body.get("shk"))
-        return {501};
+    if (body.get("shk")) return {501};
+    const auto encryptedKey = body.get("ekey"), iv = body.get("eiv");
+    std::string mediaKey;
+    if (encryptedKey || iv) {
+        if (!encryptedKey || !iv || encryptedKey->kind != V::Data || iv->kind != V::Data ||
+            encryptedKey->bytes.size() != 72 || iv->bytes.size() != 16) return {400};
+        if (!fairplay || !crypto) return {403};
+        mediaKey = fairplay->unwrap(encryptedKey->bytes);
+        if (mediaKey.empty()) return {403};
+        if (!shared.empty()) {
+            auto hash = crypto(Primitive::Sha512, mediaKey + shared, {});
+            if (hash.size() != 64) return {503};
+            mediaKey = hash.substr(0, 16);
+        }
+    }
     auto encryption = body.get("et");
-    if (encryption && (encryption->kind != V::Integer || encryption->integer != 0))
+    if (encryption && (encryption->kind != V::Integer ||
+        (encryption->integer != 0 && !(encryption->integer == 3 && encryptedKey))))
         return {501};
     if (auto streams = body.get("streams")) {
         if (!owns(control))
             return {454};
-        auto reply = tracks_.configure(*streams, ip_, live, eventKeys_.active());
+        if (encryptedKey) return {455};
+        auto reply = tracks_.configure(*streams, ip_, live, eventKeys_.active(), crypto);
         if (reply.code == 200)
             reply.headers = "Session: " + session_ + "\r\n";
         return reply;
@@ -87,6 +102,7 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
     auto protocol = body.string("timingProtocol");
     if (!protocol.empty() && protocol != "NTP")
         return {461};
+    if (!mediaKey.empty() && !tracks_.setMediaKey(mediaKey + iv->bytes)) return {455};
     if (!owns(control)) {
         uint16_t timingPort = 0, eventPort = 0;
         auto timing = endpoint(ip_, SOCK_DGRAM, timingPort);
@@ -110,7 +126,8 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
             "application/x-apple-binary-plist", false, "Session: " + session_ + "\r\n"};
 }
 Reply Transport::request(const Request &r, Socket control, const std::string &peer, const LiveBackend &live,
-                         const RecordKeys &eventKeys) {
+                         const RecordKeys &eventKeys, const FairPlay *fairplay, const std::string &shared,
+                         const Crypto &crypto) {
     auto sid = r.header("session");
     sid = sid.substr(0, sid.find(';'));
     // V2 realtime senders may use the implicit session 0 on their already paired control socket.
@@ -163,7 +180,7 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                         ";timing_port=" + std::to_string(clockPort_) + "\r\n"};
         }
         try {
-            auto response = setup(plist::decode(r.body), control, peer, live);
+            auto response = setup(plist::decode(r.body), control, peer, live, fairplay, shared, crypto);
             if (response.code == 200 && eventKeys.active())
                 eventKeys_ = eventKeys;
             return response;
