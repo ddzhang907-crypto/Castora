@@ -113,13 +113,18 @@ class PlaybackController(context: Context) {
             }
             override fun progress(positionMs: Long, durationMs: Long, seekable: Boolean) {
                 scope.launch {
+                    if (positionMs < 0) {
+                        time.update { it.copy(seekable = seekable) }
+                        return@launch
+                    }
                     clockJob?.cancel()
                     val base=decoder.playedMs.get()
+                    time.update { it.copy(seekable=seekable) }
                     clockJob=scope.launch {
                         while (current.value?.id==id) {
                             val value=positionMs+(decoder.playedMs.get()-base).coerceAtLeast(0)
                             time.update { it.copy(positionMs=if(durationMs>=0) value.coerceAtMost(durationMs) else value,
-                                durationMs=durationMs,seekable=seekable) }
+                                durationMs=durationMs) }
                             delay(400)
                         }
                     }

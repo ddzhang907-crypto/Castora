@@ -2,6 +2,7 @@
 #include "tracks.hpp"
 #include "music.hpp"
 #include "alac.hpp"
+#include "remote_command.hpp"
 #include <fstream>
 #include <iterator>
 #include <iostream>
@@ -70,7 +71,43 @@ static void check_sender_resources(const Identity &id) {
         expect((clock.state==State::Empty)==(std::string(item)=="current"),"ignore stale removal");
     }
 }
+static void check_remote_seek() {
+    using namespace castora::net;
+    NetworkRuntime runtime;
+    uint16_t port=0;
+    Fd listener=endpoint("127.0.0.1",SOCK_STREAM,port), peer(socket(AF_INET,SOCK_STREAM,0));
+    auto addr=address("127.0.0.1",port);
+    expect(connect(peer.s,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0,"event client");
+    Fd event(accept(listener.s,nullptr,nullptr));expect(nonblock(event.s),"nonblocking event connection");
+    std::optional<MusicCommand> request=MusicCommand{10,7,12500};
+    std::vector<std::pair<uint64_t,bool>> replies;
+    LiveBackend live;live.command=[&]{auto r=request;request.reset();return r;};
+    live.ack=[&](uint64_t id,bool ok){replies.emplace_back(id,ok);};
+    RemoteCommand send;
+    auto poll=[&]{send.poll(event,live,7,90000);};
+    poll();char buf[1024];Request wire;size_t used=0;
+    std::string data;
+    while(!read_request(data,wire,used)){
+        int n=recv(peer.s,buf,sizeof(buf),0);expect(n>0,"outbound command");data.append(buf,n);
+    }
+    auto body=plist::decode(wire.body);
+    expect(wire.path=="/command" && wire.header("cseq")=="1" && body.string("modernMediaRemoteCommand")=="24" &&
+           body.get("params")->get("kMRMediaRemoteOptionPlaybackPosition")->real==12.5,"AirPlay 2 seek in seconds");
+    auto write=[&](const std::string &s){
+        expect(::send(peer.s,s.data(),static_cast<int>(s.size()),0)==static_cast<int>(s.size()),"sender receipt");
+        fd_set r;FD_ZERO(&r);FD_SET(event.s,&r);timeval timeout{2,0};
+        expect(select(static_cast<int>(event.s+1),&r,nullptr,nullptr,&timeout)>0,"receipt available");poll();
+    };
+    write("RTSP/1.0 200 OK\r\nCSeq: 1\r\n");expect(replies.empty(),"incomplete receipt");
+    write("Content-Length: 0\r\n\r\n");expect(replies.size()==1 && replies.front()==std::make_pair(uint64_t(10),true),"correlated acknowledgement");
+    request=MusicCommand{11,6,20000};poll();
+    expect(replies.back()==std::make_pair(uint64_t(11),false),"old track rejected before sending");
+    request=MusicCommand{12,7,25000};poll();
+    write("RTSP/1.0 200 OK\r\nCSeq: 99\r\n\r\n");
+    expect(replies.back()==std::make_pair(uint64_t(12),false) && event.s==invalid,"mismatched response fails command");
+}
 int main() {
+    check_remote_seek();
     for(unsigned channels:{1u,2u}){
         // Owned PyAV-encoded signals. Independently compare every reconstructed PCM sample.
         std::ifstream input(std::string(CASTORA_TEST_FILES)+(channels==2?"/alac-stereo.bin":"/alac-silence.bin"),std::ios::binary);
@@ -89,7 +126,7 @@ int main() {
         Music music;
         LiveBackend live;
         int64_t position=-1,duration=-1;
-        live.progress=[&](int64_t p,int64_t d,bool s){position=p;duration=d;expect(!s,"seek needs a reverse channel");};
+        live.progress=[&](int64_t p,int64_t d,bool s,uint64_t){position=p;duration=d;expect(!s,"seek needs a reverse channel");};
         Request r{"SET_PARAMETER","/session","RTSP/1.0","progress: 4294923196/0/44100\r\n",{{"content-type","text/parameters"}}};
         expect(music.parameters(r,44100).code==200,"wrapping RTP progress");
         music.publish(live,false);

@@ -159,7 +159,7 @@ void Music::publish(const LiveBackend &live, bool seekable) {
         metadataDirty_ = false;
     }
     if (live.progress && (clockDirty_ || seekable_ != seekable)) {
-        live.progress(position_, duration_, seekable && duration_ > 0);
+        live.progress(clockDirty_ ? position_ : -1, duration_, seekable && duration_ > 0, revision_);
         seekable_ = seekable;
         clockDirty_ = false;
     }

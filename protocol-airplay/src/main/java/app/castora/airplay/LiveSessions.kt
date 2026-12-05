@@ -4,11 +4,18 @@ import app.castora.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 
 internal class LiveSessions(private val input: ReceiverInput, private val playback: LivePlayback?) {
     private var admission: Admission.Accepted? = null
     @Volatile private var output: LiveOutput? = null
     @Volatile private var lease: Lease? = null
+    private val commandIds = AtomicLong()
+    private class Seek(val id: Long, val revision: Long, val position: Long) {
+        val reply = CompletableDeferred<Boolean>()
+        var sent = false
+    }
 
     suspend fun open(mirror: Boolean): Int {
         val renderer = playback ?: return 501
@@ -37,7 +44,12 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
     }
     fun flush() = output?.flush()
     fun metadata(title: String, artist: String, artwork: ByteArray?) = output?.metadata(title,artist,artwork)
-    fun progress(position: Long, duration: Long, seekable: Boolean) = output?.progress(position,duration,seekable)
+    fun progress(position: Long, duration: Long, seekable: Boolean, revision: Long) {
+        lease?.updateTrack(revision, if (seekable) duration else -1)
+        output?.progress(position,duration,seekable)
+    }
+    fun takeCommand() = lease?.take()
+    fun acknowledge(id: Long, ok: Boolean) { lease?.acknowledge(id,ok) }
     fun volume(gain: Float) = output?.volume(gain)
     fun active() = output != null
     suspend fun end() { admission?.end(); admission = null; output = null; lease = null }
@@ -45,6 +57,22 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
     private inner class Lease : ProtocolSession {
         val opened = CompletableDeferred<LiveOutput?>()
         val started = CompletableDeferred<Boolean>()
+        private val pending = AtomicReference<Seek?>()
+        @Volatile private var track = 0L
+        @Volatile private var limit = -1L
+        fun updateTrack(revision: Long, duration: Long) {
+            if (revision != track || duration < 0) pending.getAndSet(null)?.reply?.complete(false)
+            track = revision; limit = duration
+        }
+        fun take(): LongArray? {
+            val p = pending.get() ?: return null
+            if (p.sent || p.reply.isCompleted) return null
+            p.sent = true
+            return longArrayOf(p.id,p.revision,p.position)
+        }
+        fun acknowledge(id: Long, ok: Boolean) {
+            pending.get()?.takeIf { it.id == id }?.reply?.complete(ok)
+        }
         override suspend fun run(events: SessionEvents) {
             val stream = opened.await() ?: return
             var sequence = 1L
@@ -61,8 +89,15 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
                 events.report(++sequence, SessionEvent.Playback(phase))
             }
         }
-        override suspend fun control(command: SessionCommand, positionMs: Long?): Boolean = false
+        override suspend fun control(command: SessionCommand, positionMs: Long?): Boolean {
+            if (command != SessionCommand.Seek || positionMs == null || positionMs !in 0..limit) return false
+            val p = Seek(commandIds.incrementAndGet(),track,positionMs)
+            if (!pending.compareAndSet(null,p)) return false
+            return try { withTimeoutOrNull(2200) { p.reply.await() } == true }
+            finally { pending.compareAndSet(p,null) }
+        }
         override suspend fun close() {
+            updateTrack(0,-1)
             started.complete(false)
             val stream = opened.await()
             if (output === stream) output = null

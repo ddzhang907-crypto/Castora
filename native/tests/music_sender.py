@@ -19,6 +19,85 @@ from airplay_wire import verify_discovery
 from rtsp_transport import control
 
 
+def ui_tree(adb):
+    path = "/data/local/tmp/castora-music-ui.xml"
+    subprocess.run(
+        [*adb, "shell", "uiautomator", "dump", path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        return subprocess.check_output([*adb, "shell", "cat", path])
+    finally:
+        subprocess.check_call([*adb, "shell", "rm", "-f", path])
+
+
+def seek_from_phone(event, progress, adb, tree):
+    bar = next(
+        n
+        for n in ElementTree.fromstring(tree).iter("node")
+        if n.get("class") == "android.widget.SeekBar"
+        or n.get("content-desc") in ("播放进度", "Playback position")
+    )
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", bar.attrib["bounds"]))
+
+    def tap(fraction):
+        subprocess.check_call(
+            [
+                *adb,
+                "shell",
+                "input",
+                "tap",
+                str(round(x1 + (x2 - x1) * fraction)),
+                str((y1 + y2) // 2),
+            ]
+        )
+
+    def receive(stream):
+        assert stream.readline() == b"POST /command RTSP/1.0\r\n"
+        headers = {}
+        for line in iter(stream.readline, b"\r\n"):
+            assert line
+            k, v = line.decode().split(":", 1)
+            headers[k.lower()] = v.strip()
+        body = plistlib.loads(stream.read(int(headers["content-length"])))
+        assert (
+            body["type"] == "sendMediaRemoteCommand"
+            and body["modernMediaRemoteCommand"] == "24"
+        )
+        position = body["params"]["kMRMediaRemoteOptionPlaybackPosition"]
+        assert isinstance(position, float)
+        return headers["cseq"], position
+
+    with event.makefile("rb") as stream:
+        tap(0.65)
+        seq, pos = receive(stream)
+        assert 56 < pos < 61, pos
+        event.sendall(
+            f"RTSP/1.0 200 OK\r\nCSeq: {seq}\r\nContent-Length: 0\r\n\r\n".encode()
+        )
+        progress(
+            32.5
+        )  # The sender chooses the actual position at its next audio boundary.
+        result = ui_tree(adb)
+        assert re.search(rb"0:3[2-9] / 1:30", result), (
+            "UI must follow sender's reported position"
+        )
+        tap(0.85)
+        next_seq, second = receive(stream)
+        assert seq != next_seq and second > 72
+        event.sendall(
+            f"RTSP/1.0 403 Forbidden\r\nCSeq: {next_seq}\r\nContent-Length: 0\r\n\r\n".encode()
+        )
+        result = ui_tree(adb)
+        assert re.search(rb"0:[34][0-9] / 1:30", result), (
+            "rejected seek must not move the clock"
+        )
+        print(
+            f"PASS phone UI requested {pos:.3f}s via binary AirPlay 2 command, sender corrected to 32.5s; rejected seek held position"
+        )
+
+
 def tag(name, value):
     return name.encode() + struct.pack(">I", len(value)) + value
 
@@ -183,14 +262,7 @@ def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
                     subprocess.check_call(
                         [*adb, "shell", "input", "tap", str(w // 2), str(h // 2)]
                     )
-                    ui_file = "/data/local/tmp/castora-music-ui.xml"
-                    subprocess.run(
-                        [*adb, "shell", "uiautomator", "dump", ui_file],
-                        check=True,
-                        stdout=subprocess.DEVNULL,
-                    )
-                    tree = subprocess.check_output([*adb, "shell", "cat", ui_file])
-                    subprocess.check_call([*adb, "shell", "rm", "-f", ui_file])
+                    tree = ui_tree(adb)
                     if (
                         b"Harbor Lights" in tree
                         and b"Castora Studio" in tree
@@ -217,7 +289,7 @@ def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
                         )
                     )
                 if inspect:
-                    inspect(c, event, progress, adb)
+                    inspect(event, progress, adb, tree)
                 if output:
                     output.write_bytes(
                         subprocess.check_output([*adb, "exec-out", "screencap", "-p"])
@@ -239,6 +311,16 @@ if __name__ == "__main__":
     p.add_argument("--serial", required=True)
     p.add_argument("--screenshot", type=Path)
     p.add_argument("--codec", choices=["pcm", "aac", "alac"], default="pcm")
+    p.add_argument("--seek", action="store_true")
     a = p.parse_args()
     port, _ = verify_discovery(a.local, a.receiver, True)
-    phone_music(a.local, a.receiver, port, a.serial, a.cover, a.screenshot, a.codec)
+    phone_music(
+        a.local,
+        a.receiver,
+        port,
+        a.serial,
+        a.cover,
+        a.screenshot,
+        a.codec,
+        seek_from_phone if a.seek else None,
+    )

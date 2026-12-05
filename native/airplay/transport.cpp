@@ -32,6 +32,7 @@ void timestamp(char *p) {
 }
 } // namespace
 void Transport::reset(const LiveBackend &live) {
+    remote_.cancel(live);
     tracks_.stop(live);
     tracks_ = Tracks{};
     music_ = Music{};
@@ -164,20 +165,15 @@ void Transport::poll(const LiveBackend &live) {
         reset(live);
         return;
     }
-    if (tracks_.audio() && tracks_.recording)
-        music_.publish(live, false);
     sockaddr_in peer{};
     Length length = sizeof(peer);
     Fd incoming(accept(eventListener_.s, reinterpret_cast<sockaddr *>(&peer), &length));
     if (selectable(incoming.s) && peer.sin_addr.s_addr == sender_.sin_addr.s_addr && event_.s == invalid &&
         nonblock(incoming.s))
         event_ = std::move(incoming);
-    if (event_.s != invalid) {
-        char byte;
-        int n = recv(event_.s, &byte, 1, MSG_PEEK);
-        if (n == 0 || (n < 0 && !again()) || n > 0)
-            event_ = Fd{};
-    }
+    remote_.poll(event_, live, music_.revision(), music_.duration());
+    if (tracks_.audio() && tracks_.recording)
+        music_.publish(live, event_.s != invalid && !tracks_.mirror());
     if (Time::now() >= nextTiming_) {
         std::array<char, 32> message{};
         message[0] = static_cast<char>(0x80);

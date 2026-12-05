@@ -4,6 +4,7 @@
 #include "plist.hpp"
 #include "tracks.hpp"
 #include "music.hpp"
+#include "remote_command.hpp"
 
 namespace castora::airplay {
 class Transport {
@@ -25,6 +26,7 @@ class Transport {
     Time::time_point nextTiming_{};
     Tracks tracks_;
     Music music_;
+    RemoteCommand remote_;
     Reply setup(const plist::Value &body, net::Socket control, const std::string &peer,
                 const LiveBackend &live);
     void reset(const LiveBackend &live);

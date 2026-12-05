@@ -62,7 +62,9 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
     fun stopLive() { runBlocking { live.end() } }
     fun flushLive() { live.flush() }
     fun liveMetadata(title: ByteArray, artist: ByteArray, artwork: ByteArray?) { live.metadata(title.decodeToString(), artist.decodeToString(), artwork) }
-    fun liveProgress(position: Long, duration: Long, seekable: Boolean) { live.progress(position,duration,seekable) }
+    fun liveProgress(position: Long, duration: Long, seekable: Boolean, revision: Long) { live.progress(position,duration,seekable,revision) }
+    fun takeLiveCommand() = live.takeCommand()
+    fun ackLiveCommand(id: Long, ok: Boolean) { live.acknowledge(id,ok) }
     fun liveVolume(gain: Double) { live.volume(gain.toFloat()) }
     suspend fun shutdown() { live.end(); end() }
     fun crypto(op: Int, key: ByteArray, data: ByteArray) = identity.compute(op, key, data)

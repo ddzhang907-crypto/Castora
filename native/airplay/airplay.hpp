@@ -65,14 +65,20 @@ enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr };
 using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
 using StageTrace = std::function<void(const char *, int)>;
 enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld };
+struct MusicCommand {
+    uint64_t id, revision;
+    int64_t position;
+};
 struct LiveBackend {
     std::function<int(bool)> open;
     std::function<bool(SampleFormat,const char *,size_t,int64_t,int,int)> sample;
     std::function<bool()> active;
     std::function<void()> stop, flush;
     std::function<void(const std::string &, const std::string &, const std::optional<std::string> &)> metadata;
-    std::function<void(int64_t, int64_t, bool)> progress;
+    std::function<void(int64_t, int64_t, bool, uint64_t)> progress;
     std::function<void(double)> volume;
+    std::function<std::optional<MusicCommand>()> command;
+    std::function<void(uint64_t,bool)> ack;
 };
 struct ResourceRead {
     uint64_t id;
