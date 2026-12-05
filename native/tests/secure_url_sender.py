@@ -52,6 +52,13 @@ async def play(args):
         tasks = player.close()
         if tasks:
             await asyncio.gather(*tasks)
+    if args.then_audio:
+        from raop_sender import exercise
+
+        await asyncio.wait_for(
+            exercise(args.receiver, args.then_audio, args.serial, True), 55
+        )
+        print("PASS new live music session immediately after natural end of URL video")
 
 
 if __name__ == "__main__":
@@ -59,4 +66,15 @@ if __name__ == "__main__":
     p.add_argument("local")
     p.add_argument("receiver")
     p.add_argument("media", type=Path)
-    asyncio.run(play(p.parse_args()))
+    p.add_argument(
+        "--then-audio",
+        type=Path,
+        help="immediately stream this audio file after the video ends",
+    )
+    p.add_argument(
+        "--serial", help="physical Android receiver for the audio output assertion"
+    )
+    args = p.parse_args()
+    if args.then_audio and not args.serial:
+        p.error("--then-audio needs --serial")
+    asyncio.run(play(args))

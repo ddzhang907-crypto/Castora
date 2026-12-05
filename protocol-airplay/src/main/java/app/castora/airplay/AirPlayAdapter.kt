@@ -57,7 +57,14 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
     fun retryResources() { reads?.retry() }
     fun deliverResource(id: Long, url: ByteArray, status: Int, range: ByteArray, data: ByteArray) =
         reads?.deliver(id, url.decodeToString(), status, range.decodeToString(), data) ?: 410
-    fun openLive(mirror: Boolean) = runBlocking { live.open(mirror) }
+    fun openLive(mirror: Boolean) = runBlocking {
+        // A URL sender may disconnect after natural end without sending /stop.
+        when (sessions.clock.phase) {
+            MediaPhase.Ended, MediaPhase.Error -> end()
+            else -> Unit
+        }
+        live.open(mirror)
+    }
     fun liveSample(format: Int, data: ByteBuffer, pts: Long, rate: Int, channels: Int) = live.sample(format,data,pts,rate,channels)
     fun liveActive() = live.active()
     fun stopLive() { runBlocking { live.end() } }
