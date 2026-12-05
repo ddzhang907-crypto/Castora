@@ -63,7 +63,8 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
         // A URL sender may disconnect after natural end without sending /stop.
         when (sessions.clock.phase) {
             MediaPhase.Ended, MediaPhase.Error -> end()
-            else -> Unit
+            MediaPhase.Empty -> Unit
+            else -> return@runBlocking 453
         }
         live.open(mirror)
     }
@@ -81,20 +82,36 @@ internal class AirPlayCallbacks(private val sessions: UrlSessions, private val i
     fun crypto(op: Int, key: ByteArray, data: ByteArray) = identity.compute(op, key, data)
     suspend fun end() { reads?.close(); reads = null; sessions.end() }
     fun clock() = sessions.clock.nativeFields()
+    fun replaceLiveAudio(address: ByteArray, format: ByteArray): Int = runBlocking {
+        loadVideo(address, format, "", "", replaceAudio = true)
+    }
+
+    private suspend fun loadVideo(address: ByteArray, format: ByteArray, title: String, artist: String,
+                                  replaceAudio: Boolean): Int {
+        val url = address.decodeToString()
+        val source = if (SenderResources.handles(url)) SenderReads() else null
+        val media = UrlMedia(url, format.decodeToString(), title, artist, ContentKind.Video, source,
+            NativeAirPlay::preparePlaylist)
+        var yielded = false
+        val result = sessions.load(media) {
+            if (replaceAudio && live.active()) {
+                live.end()
+                yielded = true
+            }
+        }
+        if (result == MediaAdmission.Open) {
+            reads?.close()
+            reads = source
+            return 0
+        }
+        source?.close()
+        if (yielded) live.open(false)
+        return if (result == MediaAdmission.Busy) 409 else 422
+    }
+
     fun command(action: Int, address: ByteArray, format: ByteArray, name: ByteArray, author: ByteArray, value: Long): Int = runBlocking {
         when (action) {
-            0 -> {
-                val url = address.decodeToString()
-                val source = if (SenderResources.handles(url)) SenderReads() else null
-                val result = sessions.load(UrlMedia(url, format.decodeToString(), name.decodeToString(),
-                    author.decodeToString(), ContentKind.Video, source, NativeAirPlay::preparePlaylist))
-                if (result == MediaAdmission.Open) { reads?.close(); reads = source } else source?.close()
-                when (result) {
-                MediaAdmission.Open -> 0
-                MediaAdmission.Busy -> 409
-                MediaAdmission.Unavailable -> 422
-                }
-            }
+            0 -> loadVideo(address, format, name.decodeToString(), author.decodeToString(), replaceAudio = false)
             1, 2, 4 -> {
                 val cmd = when (action) { 1 -> SessionCommand.Resume; 2 -> SessionCommand.Pause; else -> SessionCommand.Seek }
                 when (sessions.control(cmd, value.takeIf { action == 4 })) {

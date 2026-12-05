@@ -18,6 +18,8 @@ class Transport {
     void poll(const LiveBackend &live, const Crypto &crypto);
     void disconnected(net::Socket control, const LiveBackend &live);
     bool owns(net::Socket control) const { return owner_ == control && control != net::invalid; }
+    bool playingAudioOnly() const { return tracks_.recording && tracks_.audio() && !tracks_.mirror(); }
+    void yieldAudio() { tracks_.yieldAudio(); }
     bool receiving(net::Socket control) const { return owns(control) && tracks_.receiving(); }
     void identifyRemote(const Request &r, net::Socket control, const std::string &peer) {
         if (owns(control) || control == announcer_) dacp_.identify(r, peer);

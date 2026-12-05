@@ -138,11 +138,13 @@ def verify_discovery(local, ip, mirror, expected_port=None):
 
     details, props = info("/info?txtAirPlay&txtRAOP"), info("/server-info")
     assert details["name"] == display and details["manufacturer"] == "Castora"
-    assert details["deviceID"] == props["deviceid"] == txt["deviceid"]
-    assert details["features"] == props["features"] == int(txt["features"], 16)
-    assert props["model"] == txt["model"] == details["model"]
-    assert props["srcvers"] == txt["srcvers"] == details["sourceVersion"]
+    assert details["deviceID"] == txt["deviceid"] and props["deviceid"].upper() == txt["deviceid"]
+    assert details["features"] == int(txt["features"], 16)
+    assert txt["model"] == details["model"] and txt["srcvers"] == details["sourceVersion"]
     if mirror:
+        assert props == {"deviceid": txt["deviceid"].lower(), "macAddress": txt["deviceid"].lower(),
+                         "features": 0x2A7F, "model": "AppleTV3,1", "protovers": "1.0",
+                         "srcvers": "200.54", "osBuildVersion": "11D258", "vv": 2}
         audio_name, endpoint, audio = services[RAOP]
         assert endpoint == (port, host) and audio_name.startswith(txt["deviceid"].replace(":", "") + "@")
         expected_names = {display.encode()[:50].decode(errors="ignore")}
@@ -153,7 +155,7 @@ def verify_discovery(local, ip, mirror, expected_port=None):
             expected_names.add(base + ending)
         assert audio_name.split("@", 1)[1] in expected_names
         assert int(txt["features"], 16) == MIRROR_FEATURES
-        assert txt == {"deviceid": props["deviceid"], "features": "0x527FFFF7", "srcvers": "220.68",
+        assert txt == {"deviceid": details["deviceID"], "features": "0x527FFFF7", "srcvers": "220.68",
                        "model": "AppleTV3,2", "flags": "0x4", "vv": "2", "pw": "false",
                        "pi": str(uuid.UUID(details["pi"])), "pk": details["pk"].hex()}
         assert len(details["pk"]) == 32 and details["vv"] == 2 and details["statusFlags"] == 4
@@ -170,6 +172,8 @@ def verify_discovery(local, ip, mirror, expected_port=None):
                          "tp": "UDP", "txtvers": "1", "sf": "0x4", "vs": txt["srcvers"], "vn": "65537", "md": "0,1,2"}
         assert decode_txt(details["txtAirPlay"]) == txt and decode_txt(details["txtRAOP"]) == audio
     else:
+        assert props["features"] == details["features"] and props["model"] == txt["model"]
+        assert props["srcvers"] == details["sourceVersion"]
         assert txt["features"] == "0x11" and txt["model"] == "Castora1,1" and "pk" not in txt
         assert "txtRAOP" not in details and "displays" not in details
     print(f"PASS {'AirPlay + RAOP' if mirror else 'video-only'} browse, resolve, TXT and live info identity")
@@ -192,7 +196,8 @@ def verify(port, mirror):
             return data
 
     props = plistlib.loads(http("GET", "/server-info"))
-    assert props["features"] == int(txt["features"], 16) and props["deviceid"] == txt["deviceid"]
+    assert props["features"] == (0x2A7F if mirror else int(txt["features"], 16))
+    assert props["deviceid"].upper() == txt["deviceid"]
     with socket.create_connection((ip, port), timeout=4) as conn, conn.makefile("rb") as stream:
         conn.sendall(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\nGET /info RTSP/1.0\r\nCSeq: 2\r\n\r\n")
         for seq in (1, 2):
@@ -204,11 +209,13 @@ def verify(port, mirror):
                 assert payload.startswith(b"bplist00")
                 peer = plistlib.loads(payload)
                 assert (
-                    peer["features"] == props["features"]
+                    peer["features"] == int(txt["features"], 16)
                     and peer["deviceID"] == txt["deviceid"]
                     and peer["name"] == "Castora Wire Test"
                 )
     http("POST", "/fp-setup", expected=400 if mirror else 501)
+    http("POST", "/fp-setup2", b"FPLY\x02", expected=421)
+    http("POST", "/fp-setup2", b"short", expected=400)
     http("POST", "/pair-verify", expected=501)
     http("SETUP", "/stream", expected=501)
     with socket.create_connection((ip, port), timeout=4) as reverse, reverse.makefile("rb") as stream:

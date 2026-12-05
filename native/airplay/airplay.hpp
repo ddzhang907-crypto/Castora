@@ -75,6 +75,7 @@ struct MusicCommand {
 };
 struct LiveBackend {
     std::function<int(bool)> open;
+    std::function<int(const media::Command &)> replaceAudio;
     std::function<bool(SampleFormat,const char *,size_t,int64_t,int,int)> sample;
     std::function<bool()> active;
     std::function<void()> stop, flush;

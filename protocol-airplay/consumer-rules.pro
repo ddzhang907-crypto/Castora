@@ -3,4 +3,4 @@
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { byte[] crypto(int,byte[],byte[]); }
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { void liveMetadata(byte[],byte[],byte[]); void liveProgress(long,long,boolean,long); void liveRemoteStatus(boolean,int); void liveVolume(double); long[] takeLiveCommand(boolean); void ackLiveCommand(long,boolean); }
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { java.lang.String[] takeResource(); void retryResources(); int deliverResource(long,byte[],int,byte[],byte[]); }
--keepclassmembers class app.castora.airplay.AirPlayCallbacks { int openLive(boolean); boolean liveSample(int,java.nio.ByteBuffer,long,int,int); boolean liveActive(); void stopLive(); void flushLive(); }
+-keepclassmembers class app.castora.airplay.AirPlayCallbacks { int openLive(boolean); int replaceLiveAudio(byte[],byte[]); boolean liveSample(int,java.nio.ByteBuffer,long,int,int); boolean liveActive(); void stopLive(); void flushLive(); }

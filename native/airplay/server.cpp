@@ -13,7 +13,7 @@ namespace {
 const auto group = "224.0.0.251";
 struct Client {
     Fd fd;
-    std::string peer, in, out, reverseKey, last, session;
+    std::string peer, in, out, reverseKey, last, session, deviceId;
     size_t sent = 0;
     bool close = false, awaitAck = false;
     Time::time_point deadline = Time::now() + 5s, ackAt{};
@@ -22,6 +22,14 @@ struct Client {
     TransientPair hap;
     RecordCipher cipher;
 };
+std::string deviceId(const Request &r) {
+    std::string result;
+    for (char c : r.header("x-apple-device-id")) {
+        if (c == ':' || c == '-') continue;
+        result += (c >= 'A' && c <= 'F') ? static_cast<char>(c + 'a' - 'A') : c;
+    }
+    return result;
+}
 std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
     const char *reason = "Error";
     switch (r.code) {
@@ -54,6 +62,9 @@ std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
         break;
     case 415:
         reason = "Unsupported Media Type";
+        break;
+    case 421:
+        reason = "Misdirected Request";
         break;
     case 422:
         reason = "Unprocessable Content";
@@ -293,11 +304,14 @@ struct Server::Impl {
             c.in.erase(0, consumed);
             c.close = req.header("connection") == "close" || req.version == "HTTP/1.0";
             auto sid = req.header("x-apple-session-id");
-            bool mismatch = false;
-            if (req.method == "POST" && req.path == "/play") {
+            const auto path = req.path.substr(0, req.path.find('?'));
+            const auto incomingDevice = deviceId(req);
+            bool mismatch = !incomingDevice.empty() && !c.deviceId.empty() && c.deviceId != incomingDevice;
+            if (c.deviceId.empty()) c.deviceId = incomingDevice;
+            if (req.method == "POST" && path == "/play") {
                 auto command = selection(req);
                 if (command && !command->session.empty()) {
-                    mismatch = !sid.empty() && sid != command->session;
+                    mismatch |= !sid.empty() && sid != command->session;
                     sid = command->session;
                 }
             }
@@ -327,7 +341,7 @@ struct Server::Impl {
                 r = (transport.owns(c.fd.s) || encrypted) ? Reply{455} : c.pairing.handle(req, id, crypto);
                 if (r.code != 200)
                     c.close = true;
-            } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
+            } else if (c.pairing.pending() && !(req.method == "GET" && (path == "/info" || path == "/server-info")) && req.method != "OPTIONS") {
                 r = {403};
                 c.close = true;
             } else if (req.path == "/fp-setup" && id.profile.has_raop()) {
@@ -339,8 +353,25 @@ struct Server::Impl {
                         req.method == "SET_PARAMETER")) {
                 r = transport.request(req, c.fd.s, c.peer, live, c.hap.events, &c.fairplay, c.pairing.shared(), crypto);
                 if (r.code == 200) transport.identifyRemote(req, c.fd.s, c.peer);
+            } else if (mismatch) {
+                r = {400};
+            } else if (transport.playingAudioOnly() && req.method == "POST" && (path == "/play" || path == "/action")) {
+                media::Backend video = b;
+                video.command = [&](const media::Command &cmd) {
+                    if (cmd.action != media::Action::Load) return b.command(cmd);
+                    auto audio = std::find_if(clients.begin(), clients.end(),
+                        [&](const Client &peer) { return transport.owns(peer.fd.s); });
+                    if (audio == clients.end() || audio->peer != c.peer || !live.replaceAudio ||
+                        (!audio->deviceId.empty() && !c.deviceId.empty() && audio->deviceId != c.deviceId))
+                        return 409;
+                    // A validated video load may take the renderer from this sender's companion audio.
+                    int code = live.replaceAudio(cmd);
+                    if (!code) transport.yieldAudio();
+                    return code;
+                };
+                r = control->serve(req, c.peer, video, resources);
             } else {
-                r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
+                r = control->serve(req, c.peer, b, resources);
             }
             const char *stage = nullptr;
             if (req.path == "/info" || req.path.rfind("/info?", 0) == 0)
@@ -348,7 +379,13 @@ struct Server::Impl {
             else if (req.path == "/pair-setup")
                 stage = "identity";
             else if (req.path == "/pair-verify")
-                stage = "verify";
+                stage = req.body.empty() ? "verify-probe" : req.body.front() == 1 ? "verify-challenge" : "verify-finish";
+            else if (path == "/server-info") stage = "video-server-info";
+            else if (path == "/fp-setup2") stage = "video-fp-setup2";
+            else if (path == "/reverse") stage = "video-reverse";
+            else if (path == "/playback-info") stage = "video-playback-info";
+            else if (path == "/play") stage = "video";
+            else if (path == "/action") stage = "video-action";
             else if (req.path == "/fp-setup")
                 stage = "fp-setup";
             else if (req.path == "/auth-setup")
@@ -363,12 +400,14 @@ struct Server::Impl {
                 stage = "audio-mode";
             else if (req.method == "TEARDOWN")
                 stage = "teardown";
+            else if (req.method == "SET_PARAMETER" && req.header("content-type").rfind("image/", 0) == 0)
+                stage = "artwork";
+            else if (req.method == "SET_PARAMETER" && req.header("content-type") == "application/x-dmap-tagged")
+                stage = "metadata";
             else if (req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")
                 stage = "parameter";
             else if (req.version == "RTSP/1.0" && r.code >= 400)
                 stage = "rtsp-other";
-            else if (req.path == "/play")
-                stage = "video";
             if (trace && stage) {
                 auto &last = lastTrace[{stage, r.code}];
                 if (last == Time::time_point{} || Time::now() - last >= 5s) {
@@ -376,7 +415,7 @@ struct Server::Impl {
                     last = Time::now();
                 }
             }
-            if ((r.code == 101 || (r.code == 200 && req.path == "/play")) && !sid.empty())
+            if ((r.code == 101 || (r.code == 200 && path == "/play")) && !sid.empty())
                 c.session = sid;
             if (r.reverse) {
                 auto key = Control::client(req, c.peer);

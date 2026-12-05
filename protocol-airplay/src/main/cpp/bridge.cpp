@@ -48,11 +48,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
         auto cls = e->GetObjectClass(callback);
         auto method = e->GetMethodID(cls, "crypto", "(I[B[B)[B");
         auto open = e->GetMethodID(cls, "openLive", "(Z)I");
+        auto replaceAudio = e->GetMethodID(cls, "replaceLiveAudio", "([B[B)I");
         auto sample = e->GetMethodID(cls, "liveSample", "(ILjava/nio/ByteBuffer;JII)Z");
         auto active = e->GetMethodID(cls, "liveActive", "()Z");
         auto stop = e->GetMethodID(cls, "stopLive", "()V");
         auto flush = e->GetMethodID(cls, "flushLive", "()V");
-        if (!method || !open || !sample || !active || !stop || !flush)
+        if (!method || !open || !replaceAudio || !sample || !active || !stop || !flush)
             throw std::runtime_error("Missing platform provider");
         auto checked = [&] {
             if (e->ExceptionCheck())
@@ -154,6 +155,14 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
         };
         live.open = [&](bool mirror) {
             int code = e->CallIntMethod(callback, open, static_cast<jboolean>(mirror));
+            checked();
+            return code;
+        };
+        live.replaceAudio = [&](const castora::media::Command &command) {
+            if (e->PushLocalFrame(2) < 0) throw std::runtime_error("JNI frame");
+            auto uri = binary(e, command.uri), mime = binary(e, command.mime);
+            int code = e->ExceptionCheck() ? 503 : e->CallIntMethod(callback, replaceAudio, uri, mime);
+            e->PopLocalFrame(nullptr);
             checked();
             return code;
         };

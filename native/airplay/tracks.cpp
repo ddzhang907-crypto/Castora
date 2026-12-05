@@ -181,11 +181,19 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
 int Tracks::start(const LiveBackend &live) {
     if (!any() || !live.open)
         return 455;
-    if (recording)
+    if (recording || (audioYielded_ && !mirror()))
         return 200;
     int status = live.open(mirror());
     recording = status == 200;
     return status;
+}
+void Tracks::yieldAudio() {
+    // The URL renderer now owns playback. Keep this track's control socket usable until teardown.
+    recording = false;
+    audioYielded_ = true;
+    reorder_.clear();
+    reorderBytes_ = 0;
+    gapSince_ = {};
 }
 void Tracks::stop(const LiveBackend &live) {
     if (recording && live.stop)
@@ -204,6 +212,7 @@ void Tracks::remove(uint64_t type, const LiveBackend &live) {
         videoOffset_ = 0;
     }
     if (type == 96 && audio()) {
+        audioYielded_ = false;
         std::fill(audioKey_.begin(), audioKey_.end(), 0);
         audioKey_.clear();
         audio_ = Fd{};
@@ -456,6 +465,7 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live, const Crypto
                 if (src.sin_addr.s_addr != peer.sin_addr.s_addr || n < 4 ||
                     static_cast<size_t>(n) == buf.size())
                     continue;
+                if (audioYielded_ && !mirror()) continue;
                 if (fd == audioControl_.s) {
                     if ((static_cast<uint8_t>(buf[1]) & 127) == 86 &&
                         !enqueue(peer, buf.data() + 4, n - 4, live, crypto))

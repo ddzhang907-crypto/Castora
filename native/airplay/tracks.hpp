@@ -16,6 +16,7 @@ class Tracks {
     int rate() const { return rate_; }
     bool receiving() const { return lastMedia_!=Time::time_point{} && Time::now()-lastMedia_<std::chrono::seconds(30); }
     int start(const LiveBackend &live);
+    void yieldAudio();
     void stop(const LiveBackend &live);
     void remove(uint64_t type, const LiveBackend &live);
     void flush(const LiveBackend &live);
@@ -36,6 +37,7 @@ class Tracks {
     size_t reorderBytes_=0;
     Time::time_point gapSince_{},lastMedia_{};
     int ct_ = 0, rate_ = 44100, channels_ = 2, samplesPerFrame_ = 352, nalWidth_ = 4;
+    bool audioYielded_ = false;
     std::string records_, config_;
     std::string audioKey_;
     std::string mediaKeyIv_, mirrorKeyIv_;

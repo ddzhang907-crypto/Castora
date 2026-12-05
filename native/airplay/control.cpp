@@ -301,11 +301,20 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
         return {};
     if (r.method == "GET" && path == "/info")
         return {200, info_plist(identity_), "application/x-apple-binary-plist"};
+    if (r.method == "GET" && path == "/server-info" && identity_.profile.has_raop()) {
+        // Legacy URL senders select their video route from this profile, separately from RAOP /info.
+        auto mac = string(lower(identity_.device_id));
+        return info(key("deviceid", mac) + key("macAddress", mac) + key("features", integer(0x2a7f)) +
+                    key("model", string("AppleTV3,1")) + key("protovers", string("1.0")) +
+                    key("srcvers", string("200.54")) + key("osBuildVersion", string("11D258")) + key("vv", integer(2)));
+    }
     if (r.method == "GET" && path == "/server-info")
         return info(key("deviceid", string(identity_.device_id)) +
                     key("features", "<integer>" + std::to_string(identity_.profile.features) + "</integer>") +
                     key("model", string(identity_.profile.model)) + key("protovers", string("1.0")) +
                     key("srcvers", string(identity_.profile.source_version)));
+    if (r.method == "POST" && path == "/fp-setup2")
+        return {r.body.size() >= 5 && r.body.compare(0, 4, "FPLY") == 0 ? 421 : 400};
     if (path == "/reverse" && r.method == "POST") {
         if (lower(r.header("upgrade")) != "ptth/1.0" ||
             lower(r.header("connection")).find("upgrade") == std::string::npos)

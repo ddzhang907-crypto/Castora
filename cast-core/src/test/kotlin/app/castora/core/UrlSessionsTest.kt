@@ -44,10 +44,12 @@ class UrlSessionsTest {
             val airId = player.activeId
             assertEquals(MediaPhase.Stopped, a.clock.phase)
             assertEquals(MediaPhase.Empty, d.clock.phase)
-            assertEquals(MediaAdmission.Busy, d.load(media))
+            assertEquals(MediaAdmission.Busy, d.load(media) { fail("A busy URL must not displace playback") })
             assertFalse(d.level(12, null))
             assertEquals(ControlResult.NoSession, d.control(SessionCommand.Pause))
-            assertEquals(MediaAdmission.Unavailable, a.load(media.copy(uri="file:///local")))
+            assertEquals(MediaAdmission.Unavailable, a.load(media.copy(uri="file:///local")) {
+                fail("An invalid URL must not displace playback")
+            })
             assertEquals(airId, player.activeId)
             assertEquals(ControlResult.Accepted, a.control(SessionCommand.Seek,2500))
             assertEquals(2500L, player.lastPosition)
@@ -62,6 +64,20 @@ class UrlSessionsTest {
             runCurrent()
             assertNull(player.activeId)
             assertEquals(2, player.closes)
+        }
+    }
+    @Test fun failedHandoffReleasesTheSlotAndAnAdmittedVideoCanRetry() = runTest {
+        withReceiver(limit = 1) {
+            val player = Output()
+            val sessions = UrlSessions(airplay.input, player, "url")
+            val media = UrlMedia("https://example.org/clip.mp4", "video/mp4", "", "", ContentKind.Video)
+            val failed = runCatching { sessions.load(media) { error("Renderer unavailable") } }
+            assertTrue(failed.exceptionOrNull() is IllegalStateException)
+            assertNull(player.activeId)
+            var handoffs = 0
+            assertEquals(MediaAdmission.Open, sessions.load(media) { handoffs++; assertNull(player.activeId) })
+            assertEquals(1, handoffs)
+            assertNotNull(player.activeId)
         }
     }
     @Test fun aDisabledOrRebindingListenerDoesNotInvalidateItsSibling() = runTest {

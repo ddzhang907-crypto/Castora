@@ -9,7 +9,8 @@ enum class MediaAdmission { Open, Busy, Unavailable }
 class UrlSessions(private val input: ReceiverInput, private val player: UrlPlayback, private val key: String) {
     private var current: Admission.Accepted? = null
     val clock: MediaClock get() = if (player.activeId == current?.id) player.clock.value else MediaClock()
-    suspend fun load(media: UrlMedia): MediaAdmission {
+    suspend fun load(media: UrlMedia): MediaAdmission = load(media) {}
+    suspend fun load(media: UrlMedia, beforeOpen: suspend () -> Unit): MediaAdmission {
         if (!(media.resources != null && SenderResources.handles(media.uri)) && !player.accepts(media.uri))
             return MediaAdmission.Unavailable
         end()
@@ -19,9 +20,17 @@ class UrlSessions(private val input: ReceiverInput, private val player: UrlPlayb
         if (admission !is Admission.Accepted) return MediaAdmission.Busy
         lease.id.complete(admission.id)
         current = admission
-        if (!player.open(admission.id, media)) { end(); return MediaAdmission.Unavailable }
-        lease.opened.complete(Unit)
-        return if (lease.connected.await()) MediaAdmission.Open else MediaAdmission.Unavailable
+        var connected = false
+        try {
+            beforeOpen()
+            if (player.open(admission.id, media)) {
+                lease.opened.complete(Unit)
+                connected = lease.connected.await()
+            }
+            return if (connected) MediaAdmission.Open else MediaAdmission.Unavailable
+        } finally {
+            if (!connected) withContext(NonCancellable) { end() }
+        }
     }
     suspend fun control(cmd: SessionCommand, position: Long? = null) =
         current?.control(cmd, position) ?: ControlResult.NoSession
