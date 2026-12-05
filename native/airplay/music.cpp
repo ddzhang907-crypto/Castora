@@ -107,7 +107,7 @@ Reply Music::parameters(const Request &r, int rate) {
         artwork_ = r.body;
         metadataDirty_ = true;
     } else if (type == "text/parameters") {
-        if (rate <= 0 || r.body.size() > 8192)
+        if (r.body.size() > 8192)
             return {400};
         std::istringstream in(r.body);
         std::string line;
@@ -127,6 +127,7 @@ Reply Music::parameters(const Request &r, int rate) {
                 return {400};
             auto value = line.substr(first);
             if (line.compare(0, colon, "progress") == 0) {
+                if (rate <= 0) return {455};
                 if (clock || !progress(value, rate, p, d))
                     return {400};
                 clock = true;

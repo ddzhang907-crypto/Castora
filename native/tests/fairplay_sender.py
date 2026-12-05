@@ -59,4 +59,4 @@ def negotiate(control, receiver_key):
         cipher = Cipher(algorithms.AES(media_key), modes.CBC(audio_iv)).encryptor()
         return cipher.update(data[:encrypted]) + cipher.finalize() + data[encrypted:]
 
-    return {"ekey": wrapped, "eiv": audio_iv, "et": 3}, video.update, audio
+    return {"ekey": wrapped, "eiv": audio_iv, "et": 32}, video.update, audio

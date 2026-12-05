@@ -20,6 +20,7 @@ Fd endpoint(const std::string &ip, int type, uint16_t &port) {
     return fd;
 }
 namespace {
+constexpr uint64_t mirroringEt = 32;
 void timestamp(char *p) {
     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                   std::chrono::system_clock::now().time_since_epoch())
@@ -51,6 +52,7 @@ void Transport::reset(const LiveBackend &live) {
     sender_ = {};
     eventPort_ = clockPort_ = 0;
     nextTiming_ = {};
+    timingRequest_ = {};
 }
 void Transport::disconnected(Socket control, const LiveBackend &live) {
     if (control == announcer_) {
@@ -83,10 +85,12 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
             mediaKey = hash.substr(0, 16);
         }
     }
-    auto encryption = body.get("et");
-    if (encryption && (encryption->kind != V::Integer ||
-        (encryption->integer != 0 && !(encryption->integer == 3 && encryptedKey))))
-        return {501};
+    if (auto et = body.get("et")) {
+        if (et->kind != V::Integer) return {501};
+        // Screen Mirroring sends et=32 with the same connection-negotiated envelope.
+        if (et->integer != 0 && (mediaKey.empty() || (et->integer != 3 && et->integer != mirroringEt)))
+            return {501};
+    }
     if (auto streams = body.get("streams")) {
         if (!owns(control))
             return {454};
@@ -102,7 +106,6 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
     auto protocol = body.string("timingProtocol");
     if (!protocol.empty() && protocol != "NTP")
         return {461};
-    if (!mediaKey.empty() && !tracks_.setMediaKey(mediaKey + iv->bytes)) return {455};
     if (!owns(control)) {
         uint16_t timingPort = 0, eventPort = 0;
         auto timing = endpoint(ip_, SOCK_DGRAM, timingPort);
@@ -121,6 +124,7 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
         session_ = std::to_string(1ull + std::random_device{}());
     } else if (ntohs(sender_.sin_port) != clock->integer)
         return {455};
+    if (!mediaKey.empty() && !tracks_.setMediaKey(mediaKey + iv->bytes)) return {455};
     return {200,
             plist::encode(V::dict({{"eventPort", V::num(eventPort_)}, {"timingPort", V::num(clockPort_)}})),
             "application/x-apple-binary-plist", false, "Session: " + session_ + "\r\n"};
@@ -130,8 +134,8 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                          const Crypto &crypto) {
     auto sid = r.header("session");
     sid = sid.substr(0, sid.find(';'));
-    // V2 realtime senders may use the implicit session 0 on their already paired control socket.
-    const bool implicit = sid == "0" && eventKeys_.active() && owns(control);
+    // Some senders use the implicit session 0 on the control socket that negotiated this session.
+    const bool implicit = sid == "0" && owns(control) && (eventKeys_.active() || tracks_.hasMediaKey());
     if (!sid.empty() && (!owns(control) || (sid != session_ && !implicit)))
         return {454};
     if (r.method == "ANNOUNCE") {
@@ -180,7 +184,17 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                         ";timing_port=" + std::to_string(clockPort_) + "\r\n"};
         }
         try {
-            auto response = setup(plist::decode(r.body), control, peer, live, fairplay, shared, crypto);
+            const auto params = plist::decode(r.body);
+            auto response = setup(params, control, peer, live, fairplay, shared, crypto);
+            const auto et = params.get("et");
+            if (const auto *streams = params.get("streams")) {
+                const auto *type = streams->array.size() == 1 ? streams->array.front().get("type") : nullptr;
+                if (type && type->kind == plist::Value::Integer && type->integer == 110) response.traceStage = "setup-video";
+                else if (type && type->kind == plist::Value::Integer && type->integer == 96) response.traceStage = "setup-audio";
+                else response.traceStage = "setup-streams";
+            } else if (et && et->kind == plist::Value::Integer && et->integer == mirroringEt)
+                response.traceStage = "setup-session-et32";
+            else response.traceStage = "setup-session";
             if (response.code == 200 && eventKeys.active())
                 eventKeys_ = eventKeys;
             return response;
@@ -192,6 +206,15 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
         return {454};
     if (r.method == "POST" && r.path == "/feedback")
         return {};
+    if (r.method == "POST" && r.path == "/audioMode") {
+        try {
+            auto mode = plist::decode(r.body).string("audioMode");
+            if (mode.empty()) return {400};
+            return {mode == "default" ? 200 : 451};
+        } catch (const plist::Invalid &) {
+            return {400};
+        }
+    }
     if (r.method == "TEARDOWN") {
         if (!r.body.empty()) {
             try {
@@ -222,16 +245,20 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
         reset(live);
         return {};
     }
-    if (r.method == "GET_PARAMETER" && r.body.empty())
-        return {};
+    if (r.method == "GET_PARAMETER" && (r.body.empty() || tracks_.hasMediaKey()))
+        return music_.parameters(r, tracks_.rate());
     if ((r.method == "SET_PARAMETER" || r.method == "GET_PARAMETER") && tracks_.audio())
         return music_.parameters(r, tracks_.rate());
+    if (r.method == "SET_PARAMETER" && tracks_.hasMediaKey() &&
+        r.header("content-type").rfind("text/parameters", 0) == 0)
+        return music_.parameters(r, 0); // The stream gain can be set before iOS creates its audio track.
     if (r.method == "RECORD") {
-        // A paired URL sender can start the control/timing session before POST /play.
-        // The URL admission or a live track owns starting the renderer.
-        if (!tracks_.any() && eventKeys_.active())
-            return {};
-        return {tracks_.start(live)};
+        // iOS can RECORD after timing setup, before selecting its mirror or audio tracks.
+        // The first actual track/sample still owns renderer admission.
+        const bool pending = !tracks_.any() && (eventKeys_.active() || tracks_.hasMediaKey());
+        const int status = pending ? 200 : tracks_.start(live);
+        if (status != 200) return {status};
+        return {200, {}, {}, false, "Audio-Latency: 0\r\n"};
     }
     if (r.method == "FLUSH" && tracks_.any()) {
         tracks_.flush(live);
@@ -269,12 +296,11 @@ void Transport::poll(const LiveBackend &live, const Crypto &crypto) {
     if (tracks_.audio() && tracks_.recording)
         music_.publish(live, event_.s != invalid && !tracks_.mirror());
     if (Time::now() >= nextTiming_) {
-        std::array<char, 32> message{};
-        message[0] = static_cast<char>(0x80);
-        message[1] = static_cast<char>(0xd2);
-        message[3] = 7;
-        timestamp(message.data() + 24);
-        send(timing_.s, message.data(), 32, send_flags);
+        timingRequest_[0] = static_cast<char>(0x80);
+        timingRequest_[1] = static_cast<char>(0xd2);
+        timingRequest_[3] = 7;
+        timestamp(timingRequest_.data() + 24);
+        send(timing_.s, timingRequest_.data(), 32, send_flags);
         nextTiming_ = Time::now() + 3s;
     }
     for (int i = 0; i < 4; i++) {
@@ -282,7 +308,17 @@ void Transport::poll(const LiveBackend &live, const Crypto &crypto) {
         int n = recv(timing_.s, msg.data(), static_cast<int>(msg.size()), 0);
         if (n < 0)
             break;
-        if (n != 32 || static_cast<uint8_t>(msg[1]) != 0xd2)
+        if (n != 32 || static_cast<uint8_t>(msg[0]) != 0x80)
+            continue;
+        if (static_cast<uint8_t>(msg[1]) == 0xd3) {
+            // Echo the peer's transmit time and our receipt time in the next NTP exchange.
+            if (std::equal(msg.begin() + 8, msg.begin() + 16, timingRequest_.begin() + 24)) {
+                std::copy_n(msg.data() + 24, 8, timingRequest_.data() + 8);
+                timestamp(timingRequest_.data() + 16);
+            }
+            continue;
+        }
+        if (static_cast<uint8_t>(msg[1]) != 0xd2)
             continue;
         msg[1] = static_cast<char>(0xd3);
         std::copy_n(msg.data() + 24, 8, msg.data() + 8);

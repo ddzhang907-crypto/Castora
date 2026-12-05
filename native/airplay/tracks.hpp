@@ -9,6 +9,7 @@ class Tracks {
     Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live,
                     bool secure=false, const Crypto & = {});
     bool setMediaKey(const std::string &keyIv);
+    bool hasMediaKey() const { return !mediaKeyIv_.empty(); }
     bool mirror() const { return mirrorListen_.s != net::invalid; }
     bool audio() const { return audio_.s != net::invalid; }
     bool any() const { return mirror() || audio(); }

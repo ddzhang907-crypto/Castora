@@ -334,7 +334,7 @@ struct Server::Impl {
                 r = transport.owns(c.fd.s) ? Reply{455} : c.fairplay.handle(req);
             } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
                        (req.method == "ANNOUNCE" || req.method == "SETUP" || req.method == "TEARDOWN" ||
-                        req.method == "RECORD" || (req.method == "POST" && req.path == "/feedback") ||
+                        req.method == "RECORD" || (req.method == "POST" && (req.path == "/feedback" || req.path == "/audioMode")) ||
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" ||
                         req.method == "SET_PARAMETER")) {
                 r = transport.request(req, c.fd.s, c.peer, live, c.hap.events, &c.fairplay, c.pairing.shared(), crypto);
@@ -343,16 +343,30 @@ struct Server::Impl {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
             }
             const char *stage = nullptr;
-            if (req.path == "/pair-setup")
+            if (req.path == "/info" || req.path.rfind("/info?", 0) == 0)
+                stage = transport.owns(c.fd.s) ? "info-session" : "info";
+            else if (req.path == "/pair-setup")
                 stage = "identity";
             else if (req.path == "/pair-verify")
                 stage = "verify";
-            else if (req.path == "/fp-setup" || req.path == "/auth-setup")
-                stage = "media-auth";
-            else if (req.method == "SETUP" || req.method == "ANNOUNCE")
-                stage = "setup";
+            else if (req.path == "/fp-setup")
+                stage = "fp-setup";
+            else if (req.path == "/auth-setup")
+                stage = "auth-setup";
+            else if (req.method == "SETUP")
+                stage = r.traceStage ? r.traceStage : "setup";
+            else if (req.method == "ANNOUNCE")
+                stage = "announce";
             else if (req.method == "RECORD")
                 stage = "record";
+            else if (req.path == "/audioMode")
+                stage = "audio-mode";
+            else if (req.method == "TEARDOWN")
+                stage = "teardown";
+            else if (req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")
+                stage = "parameter";
+            else if (req.version == "RTSP/1.0" && r.code >= 400)
+                stage = "rtsp-other";
             else if (req.path == "/play")
                 stage = "video";
             if (trace && stage) {

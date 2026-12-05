@@ -16,6 +16,12 @@ struct Value {
     std::string bytes;
     std::vector<Value> array;
     std::map<std::string, Value> fields;
+    static Value flag(bool enabled) {
+        Value v;
+        v.kind = Boolean;
+        v.integer = enabled;
+        return v;
+    }
     static Value num(uint64_t n) {
         Value v;
         v.kind = Integer;

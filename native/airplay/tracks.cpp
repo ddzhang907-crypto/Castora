@@ -88,9 +88,10 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
         } else if (type == 96 && audio() && !audioKey_.empty())
             return {455};
         if (type == 110) {
-            if (wantVideo || !s.get("streamConnectionID"))
+            const auto connectionId = s.get("streamConnectionID");
+            if (wantVideo || !connectionId || connectionId->kind != V::Integer)
                 return {400};
-            id = number(s, "streamConnectionID");
+            id = connectionId->integer;
             if (mirror() && id != mirrorId_)
                 return {455};
             wantVideo = true;

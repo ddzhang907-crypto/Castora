@@ -157,13 +157,21 @@ def verify_discovery(local, ip, mirror, expected_port=None):
                        "model": "AppleTV3,2", "flags": "0x4", "vv": "2", "pw": "false",
                        "pi": str(uuid.UUID(details["pi"])), "pk": details["pk"].hex()}
         assert len(details["pk"]) == 32 and details["vv"] == 2 and details["statusFlags"] == 4
+        screen, = details["displays"]
+        assert uuid.UUID(screen["uuid"]) and (screen["widthPixels"], screen["heightPixels"]) == (1280, 720)
+        assert (screen["width"], screen["height"]) == (screen["widthPixels"], screen["heightPixels"])
+        assert screen["maxFPS"] == 30 and abs(screen["refreshRate"] * screen["maxFPS"] - 1) < 0.001
+        assert details["macAddress"] == details["deviceID"] and screen["overscanned"] is False
+        assert {item["type"] for item in details["audioFormats"]} == {100, 101}
+        assert all(item["audioOutputFormats"] & (1 << 24) and not item["audioInputFormats"]
+                   for item in details["audioFormats"])
         assert audio == {"ft": txt["features"], "pk": txt["pk"], "ch": "2", "cn": "1,2,3", "et": "0,3,5",
                          "da": "true", "vv": "2", "am": txt["model"], "pw": "false", "sr": "44100", "ss": "16",
                          "tp": "UDP", "txtvers": "1", "sf": "0x4", "vs": txt["srcvers"], "vn": "65537", "md": "0,1,2"}
         assert decode_txt(details["txtAirPlay"]) == txt and decode_txt(details["txtRAOP"]) == audio
     else:
         assert txt["features"] == "0x11" and txt["model"] == "Castora1,1" and "pk" not in txt
-        assert "txtRAOP" not in details
+        assert "txtRAOP" not in details and "displays" not in details
     print(f"PASS {'AirPlay + RAOP' if mirror else 'video-only'} browse, resolve, TXT and live info identity")
     return port, txt
 

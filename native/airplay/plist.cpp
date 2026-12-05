@@ -49,6 +49,11 @@ class Reader {
             return v;
         }
         if (type == 1 || type == 8) {
+            // Binary plists may pad unsigned 64-bit connection IDs to a positive 128-bit integer.
+            if (type == 1 && low == 4) {
+                check(read(p, 8, table) == 0);
+                return Value::num(read(p + 8, 8, table));
+            }
             check(type == 8 ? low < 8 : low <= 3);
             return Value::num(read(p, type == 8 ? low + 1 : 1u << low, table));
         }

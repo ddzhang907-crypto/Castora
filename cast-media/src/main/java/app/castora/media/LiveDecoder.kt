@@ -1,6 +1,7 @@
 package app.castora.media
 
 import android.media.*
+import android.util.Log
 import android.view.Surface
 import app.castora.core.LiveFormat
 import java.nio.ByteBuffer
@@ -40,6 +41,7 @@ internal class LiveDecoder(
     private var width = 1280
     private var height = 720
     private var waitForIdr = true
+    private val startupFrames = AvcStartupFrames()
     private val worker = Thread(::decode, "Castora live decoder").apply { start() }
 
     fun offer(format: LiveFormat, source: ByteBuffer, pts: Long, rate: Int, channels: Int): Boolean {
@@ -78,18 +80,22 @@ internal class LiveDecoder(
             while (running.get()) {
                 if (reset.getAndSet(false)) {
                     drainQueue()
+                    startupFrames.clear()
                     video?.release(); video = null
                     audio?.release(); audio = null
                     sampleHead(); speaker?.release(); speaker = null
                     waitForIdr = true; hasPicture = false; hasSound = false
                 }
+                updateVideoSurface()
                 val p = queue.poll(10, TimeUnit.MILLISECONDS)
                 if (p != null) {
                     queuedBytes.addAndGet(-p.bytes.size.toLong())
                     when (p.format) {
                         LiveFormat.AvcConfig -> {
                             if (config?.contentEquals(p.bytes) != true) {
+                                startupFrames.clear()
                                 config = p.bytes; video?.release(); video = null; waitForIdr = true
+                                Log.d("CastoraLive", "AVC configuration received")
                             }
                         }
                         LiveFormat.Avc -> videoPacket(p)
@@ -110,6 +116,7 @@ internal class LiveDecoder(
         } finally {
             running.set(false)
             drainQueue()
+            startupFrames.clear()
             try { video?.release() } finally { try { audio?.release() } finally { speaker?.release() } }
         }
     }
@@ -118,21 +125,29 @@ internal class LiveDecoder(
         try { codec.configure(format, target, null, 0); codec.start(); return codec }
         catch (error: Exception) { codec.release(); throw error }
     }
-    private fun videoPacket(p: Packet) {
-        val target = surface
-        if (target !== configuredSurface || target?.isValid != true) {
+    private fun updateVideoSurface() {
+        val target = surface?.takeIf { it.isValid }
+        if (target !== configuredSurface) {
             video?.release(); video = null; configuredSurface = target; waitForIdr = true
             hasPicture = false
         }
-        if (target == null || !target.isValid) return
+        if (target != null && !startupFrames.isEmpty &&
+            !startupFrames.drain { bytes, pts -> submitVideo(bytes, pts, target) }) {
+            waitForIdr = true
+        }
+    }
+    private fun videoPacket(p: Packet) {
+        val target = configuredSurface
+        if (target == null || !target.isValid) {
+            if (config != null) startupFrames.offer(p.bytes, p.pts)
+            return
+        }
+        submitVideo(p.bytes, p.pts, target)
+    }
+    private fun submitVideo(bytes: ByteArray, pts: Long, target: Surface) {
         val csd = config ?: return
         if (waitForIdr) {
-            val b = p.bytes
-            val idr = (0 until (b.size-4)).any { i ->
-                b[i] == 0.toByte() && b[i+1] == 0.toByte() && b[i+2] == 0.toByte() &&
-                    b[i+3] == 1.toByte() && b[i+4].toInt() and 31 == 5
-            }
-            if (!idr) return
+            if (!hasAvcIdr(bytes)) return
             waitForIdr = false
         }
         val codec = video ?: create(MediaFormat.MIMETYPE_VIDEO_AVC,
@@ -140,7 +155,7 @@ internal class LiveDecoder(
                 setByteBuffer("csd-0", ByteBuffer.wrap(csd))
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4_194_304)
             }, target).also { video = it }
-        input(codec, p, true)
+        input(codec, bytes, pts, true)
     }
     private fun audioPacket(p: Packet) {
         if (p.rate !in 8000..192000 || p.channels !in 1..2) return
@@ -153,9 +168,9 @@ internal class LiveDecoder(
             val csd = audioConfig(p.format, p.rate, p.channels)
             setByteBuffer("csd-0", ByteBuffer.wrap(csd))
         }, null).also { audio = it }
-        input(codec, p, false)
+        input(codec, p.bytes, p.pts, false)
     }
-    private fun input(codec: MediaCodec, p: Packet, picture: Boolean) {
+    private fun input(codec: MediaCodec, bytes: ByteArray, pts: Long, picture: Boolean) {
         var index = codec.dequeueInputBuffer(0)
         while (index < 0 && running.get()) {
             drain(codec, picture)
@@ -163,9 +178,9 @@ internal class LiveDecoder(
         }
         if (index < 0) return
         val input = checkNotNull(codec.getInputBuffer(index))
-        check(input.capacity() >= p.bytes.size)
-        input.clear(); input.put(p.bytes)
-        codec.queueInputBuffer(index, 0, p.bytes.size, p.pts, 0)
+        check(input.capacity() >= bytes.size)
+        input.clear(); input.put(bytes)
+        codec.queueInputBuffer(index, 0, bytes.size, pts, 0)
     }
     private fun drain(codec: MediaCodec, picture: Boolean) {
         val info = MediaCodec.BufferInfo()
@@ -183,8 +198,13 @@ internal class LiveDecoder(
             if (index < 0) return
             if (picture) {
                 val show = info.size > 0 && configuredSurface?.isValid == true
-                codec.releaseOutputBuffer(index, show)
-                if (show && !hasPicture) { hasPicture = true; onVideo(width,height) }
+                if (show) codec.releaseOutputBuffer(index, System.nanoTime())
+                else codec.releaseOutputBuffer(index, false)
+                if (show && !hasPicture) {
+                    hasPicture = true
+                    Log.d("CastoraLive", "First video frame submitted to surface")
+                    onVideo(width,height)
+                }
             } else {
                 val f = codec.outputFormat
                 val data = codec.getOutputBuffer(index)
@@ -214,7 +234,11 @@ internal class LiveDecoder(
             val written = track.write(bytes,bytes.remaining(),AudioTrack.WRITE_NON_BLOCKING)
             check(written >= 0)
             if (written == 0) Thread.sleep(3)
-            else if (!hasSound) { hasSound = true; onAudio() }
+            else if (!hasSound) {
+                hasSound = true
+                Log.d("CastoraLive", "Audio output started")
+                onAudio()
+            }
         }
     }
     private fun audioConfig(format: LiveFormat, rate: Int, channels: Int): ByteArray {

@@ -1,5 +1,6 @@
 package app.castora.receiver.design
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -9,7 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
@@ -55,8 +58,15 @@ private val palette =
 internal fun CastoraFrame(tv: Boolean, fullscreen: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = palette) {
         // Transient bars overlay the fullscreen canvas. Its bounds depend on the physical safe area.
-        val insets = if (fullscreen) WindowInsets.displayCutout.union(WindowInsets.waterfall)
-                     else WindowInsets.safeDrawing
+        val density = LocalDensity.current
+        val direction = LocalLayoutDirection.current
+        val safe = if (fullscreen) WindowInsets.displayCutout.union(WindowInsets.waterfall) else WindowInsets.safeDrawing
+        val insets = if (fullscreen && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // A cutout on one edge must not shift the center of the TV picture.
+            val horizontal = maxOf(safe.getLeft(density, direction), safe.getRight(density, direction))
+            val vertical = maxOf(safe.getTop(density), safe.getBottom(density))
+            WindowInsets(left = horizontal, top = vertical, right = horizontal, bottom = vertical)
+        } else safe
         BoxWithConstraints(
             Modifier.fillMaxSize().background(Castora.matte).windowInsetsPadding(insets),
             contentAlignment = Alignment.Center,
@@ -64,7 +74,6 @@ internal fun CastoraFrame(tv: Boolean, fullscreen: Boolean, content: @Composable
             val landscape = maxWidth > maxHeight
             val width = if (landscape) minOf(maxWidth, maxHeight * (16f / 9)) else maxWidth
             val height = if (landscape) width * (9f / 16) else maxHeight
-            val density = LocalDensity.current
             Box(Modifier.size(width, height).clipToBounds().background(Castora.paper)) {
                 if (tv && landscape) {
                     val tvDensity = with(density) { Density(width.toPx() / 960f, fontScale) }

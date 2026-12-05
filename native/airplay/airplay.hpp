@@ -61,6 +61,7 @@ struct Reply {
     std::string body, type;
     bool reverse = false;
     std::string headers;
+    const char *traceStage = nullptr;
 };
 // Platform crypto operates on bytes only. Connection state and the signed transcript belong to C++.
 enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr, Random, SrpPublic, SrpShared, Mac512, Seal, Open, AesCbc };

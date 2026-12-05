@@ -35,6 +35,7 @@ class Transport {
     std::string session_;
     uint16_t eventPort_ = 0, clockPort_ = 0;
     Time::time_point nextTiming_{};
+    std::array<char, 32> timingRequest_{};
     Tracks tracks_;
     Music music_;
     RemoteCommand remote_;

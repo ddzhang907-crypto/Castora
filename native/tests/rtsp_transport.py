@@ -41,9 +41,12 @@ def verify_transport(local, host, port):
         timing.bind((local,0))
         timing.settimeout(5)
         params = {"timingProtocol":"NTP","timingPort":timing.getsockname()[1]}
+        # An encrypted mode alone, or an envelope from an unnegotiated connection, cannot start a session.
+        c.request("SETUP", {**params, "et": 32}, expected=501)
+        c.request("SETUP", {**params, "et": 32, "ekey": bytes(72), "eiv": bytes(16)}, expected=403)
         c.request("SETUP", {**params, "ekey":b"unavailable"}, expected=400)
         c.request("SETUP", {**params, "timingProtocol":"PTP"}, expected=461)
-        headers, data = c.request("SETUP", params)
+        headers, data = c.request("SETUP", {**params, "sessionCorrelationID": (1 << 64) - 1})
         session = headers["session"]
         ports = plistlib.loads(data)
         assert min(ports["eventPort"],ports["timingPort"]) > 0
@@ -57,8 +60,21 @@ def verify_transport(local, host, port):
             timing.sendto(bytes([0x80,0xd2,0,7])+bytes(20)+marker,peer)
             reply, _ = timing.recvfrom(64)
             assert reply[1] == 0xd3 and reply[8:16] == marker and int.from_bytes(reply[24:32],"big")
+            timing.sendto(bytes([0x80,0xd3,0,7])+bytes(4)+sample[24:32]+sample[24:32]+marker,peer)
+            timing.settimeout(5)
+            followup, _ = timing.recvfrom(64)
+            assert followup[1] == 0xd2 and followup[8:16] == marker and int.from_bytes(followup[16:24],"big")
             c.request("RECORD", expected=455)
             c.request("TEARDOWN", headers={"Session":session})
             other.request("SETUP",params)
             other.request("TEARDOWN")
+        with control(host, port) as interrupted:
+            ports = plistlib.loads(interrupted.request("SETUP", params)[1])
+            event = socket.create_connection((host, ports["eventPort"]), timeout=3)
+            interrupted.request("GET_PARAMETER")
+        with event:
+            assert event.recv(1) == b"", "The event socket must close when its control connection disappears"
+        with control(host, port) as replacement:
+            replacement.request("SETUP", params)
+            replacement.request("TEARDOWN")
     print("PASS real event/NTP endpoints, duplicate setup, connection ownership, teardown and reuse")

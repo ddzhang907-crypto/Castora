@@ -1,9 +1,9 @@
 """Send our H.264 fixture and a stereo tone to one Android receiver over a real LAN."""
 
 import argparse
-import math
 from pathlib import Path
 import plistlib
+import re
 import socket
 import struct
 import subprocess
@@ -11,6 +11,7 @@ import time
 from contextlib import ExitStack
 import av
 from airplay_wire import verify_discovery
+from music_sender import packets as encoded_tone
 from rtsp_transport import control
 
 
@@ -35,7 +36,33 @@ def screenshot(serial, path):
     path.write_bytes(data)
 
 
-def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=None):
+def audio_packets(eld):
+    if not eld:
+        return encoded_tone("pcm")
+    with av.open(str(eld)) as container:
+        track = container.streams.audio[0]
+        codec = track.codec_context
+        assert codec.profile == "ELD" and codec.sample_rate == 44100 and codec.channels == 2
+        packets = []
+        for packet in container.demux(track):
+            if packet.size:
+                assert packet.duration * track.time_base * 44100 == 480
+                packets.append(bytes(packet))
+    assert packets
+    return 8, 480, packets
+
+
+def expect_audio_output(serial):
+    adb = ["adb", "-s", serial, "shell"]
+    pid = subprocess.check_output([*adb, "pidof", "app.castora.receiver.debug"]).strip()
+    assert pid.isdigit(), "The receiver must be running"
+    state = subprocess.check_output([*adb, "dumpsys", "audio"])
+    assert any(re.search(rb"u/pid:\d+/" + pid + rb"\b", line) and b"state:started" in line
+               for line in state.splitlines()), "Castora has no active Android audio output"
+
+
+def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=None, eld=None, still=False):
+    codec, frames, packets = audio_packets(eld)
     with ExitStack() as stack:
         c = stack.enter_context(control(host, port))
         timing = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -56,36 +83,53 @@ def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=No
                     },
                     expected=403,
                 )
-        c.request(
+        _, session = c.request(
             "SETUP",
             {
+                "isScreenMirroringSession": True,
                 "timingProtocol": "NTP",
                 "timingPort": timing.getsockname()[1],
                 **media_keys,
             },
         )
-        _, data = c.request(
-            "SETUP",
-            {
-                "streams": [
-                    {"type": 110, "streamConnectionID": 12345},
-                    {"type": 96, "ct": 1, "sampleRate": 44100, "channels": 2},
-                ]
-            },
-        )
-        tracks = {s["type"]: s for s in plistlib.loads(data)["streams"]}
+        event_port = plistlib.loads(session)["eventPort"]
+        stack.enter_context(socket.create_connection((host, event_port), timeout=5))
+        _, info = c.request("GET", path="/info")
+        assert plistlib.loads(info)["displays"][0]["widthPixels"] > 0
+        if receiver_key:
+            with control(host, port) as other:
+                other.request("RECORD", headers={"Session": "0"}, expected=454)
+            assert c.request("RECORD", headers={"Session": "0"})[0]["audio-latency"].isdigit()
+            c.request("SET_PARAMETER", b"volume: -3.0\r\n", headers={"Content-Type": "text/parameters"})
+            assert b"-3." in c.request("GET_PARAMETER", b"volume\r\n")[1]
+        stream_id = 12345 if receiver_key else (1 << 64) - 1
+        picture = {"type": 110, "streamConnectionID": stream_id}
+        _, data = c.request("SETUP", {"streams": [picture]})
+        video_port = plistlib.loads(data)["streams"][0]["dataPort"]
+        assert plistlib.loads(c.request("SETUP", {"streams": [picture]})[1])["streams"][0]["dataPort"] == video_port
         video = stack.enter_context(
-            socket.create_connection((host, tracks[110]["dataPort"]), timeout=5)
+            socket.create_connection((host, video_port), timeout=5)
         )
+        media_epoch = (time.time() + 2208988800) % (1 << 32)
+        if still:
+            from mirror_still import verify_still
+            verify_still(video, protect_video, record, clip, serial, output, media_epoch)
+        sound = {"type": 96, "ct": codec, "sampleRate": 44100, "channels": 2, "spf": frames}
+        _, data = c.request("SETUP", {"streams": [sound]})
+        audio_port = plistlib.loads(data)["streams"][0]["dataPort"]
         audio = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        c.request("RECORD")
+        if not receiver_key:
+            c.request("RECORD")
+        c.request("POST", {"audioMode": "default"}, path="/audioMode")
+        c.request("SET_PARAMETER", b"volume: -6.0\r\n", headers={"Content-Type": "text/parameters"})
+        assert b"-6." in c.request("GET_PARAMETER", b"volume\r\n")[1]
         origin = time.monotonic()
         seq = 0
         for index, file in enumerate((clip, rotate) if rotate else (clip,)):
             with av.open(str(file)) as container:
                 source = container.streams.video[0]
                 offset = max(0, time.monotonic() - origin)
-                video.sendall(record(1, source.codec_context.extradata, offset))
+                video.sendall(record(1, source.codec_context.extradata, media_epoch + offset))
                 for packet in container.demux(source):
                     if packet.dts is None or not packet.size:
                         continue
@@ -93,42 +137,24 @@ def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=No
                     if elapsed > 6:
                         break
                     now = offset + elapsed
-                    while seq * 352 / 44100 < now:
-                        samples = b"".join(
-                            struct.pack(
-                                ">hh",
-                                *(
-                                    2
-                                    * (
-                                        int(
-                                            550
-                                            * math.sin(
-                                                2
-                                                * math.pi
-                                                * 440
-                                                * (seq * 352 + i)
-                                                / 44100
-                                            )
-                                        ),
-                                    )
-                                ),
-                            )
-                            for i in range(352)
-                        )
+                    while seq * frames / 44100 < now:
                         audio.sendto(
-                            struct.pack(">BBHII", 0x80, 96, seq % 65536, seq * 352, 77)
-                            + protect_audio(samples),
-                            (host, tracks[96]["dataPort"]),
+                            struct.pack(">BBHII", 0x80, 96, seq % 65536, seq * frames, 77)
+                            + protect_audio(packets[seq % len(packets)]),
+                            (host, audio_port),
                         )
                         seq += 1
                     video.sendall(
                         record(
                             0,
                             protect_video(bytes(packet)),
-                            max(0, offset + float(packet.pts * source.time_base)),
+                            media_epoch + max(0, offset + float(packet.pts * source.time_base)),
                         )
                     )
                     time.sleep(max(0, origin + now - time.monotonic()))
+                c.request("POST", path="/feedback")
+                if serial:
+                    expect_audio_output(serial)
                 if output:
                     target = (
                         output
@@ -139,10 +165,14 @@ def stream(local, host, port, clip, serial, output, rotate=None, receiver_key=No
                     print(
                         f"Captured {source.codec_context.width}x{source.codec_context.height} source on the same mirror connection"
                     )
+        c.request("TEARDOWN", {"streams": [{"type": 96}]})
+        c.request("POST", path="/feedback")
+        c.request("TEARDOWN", {"streams": [{"type": 110}]})
         c.request("TEARDOWN")
+        c.request("RECORD", expected=454)
         print(
             f"PASS {'FairPlay, paired AES-CTR video and AES-CBC audio' if receiver_key else 'clear media'} "
-            "socket negotiation, H.264 and stereo samples sent, teardown accepted"
+            f"socket negotiation, H.264 and {'AAC-ELD' if eld else 'PCM'} stereo, track and session teardown"
         )
 
 
@@ -153,6 +183,8 @@ if __name__ == "__main__":
     parser.add_argument("clip", type=Path)
     parser.add_argument("--serial")
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--eld", type=Path, help="44.1 kHz stereo AAC-ELD test tone in an MP4 container")
+    parser.add_argument("--still", action="store_true", help="verify a cold start from a single keyframe with ADB")
     parser.add_argument(
         "--encrypted",
         action="store_true",
@@ -164,8 +196,8 @@ if __name__ == "__main__":
         help="change to this differently oriented H.264 clip without reconnecting",
     )
     args = parser.parse_args()
-    if args.screenshot and not args.serial:
-        parser.error("--screenshot requires --serial")
+    if (args.screenshot or args.still) and not args.serial:
+        parser.error("--screenshot and --still require --serial")
     port, properties = verify_discovery(args.local, args.receiver, True)
     stream(
         args.local,
@@ -176,4 +208,6 @@ if __name__ == "__main__":
         args.screenshot,
         args.rotate,
         bytes.fromhex(properties["pk"]) if args.encrypted else None,
+        args.eld,
+        args.still,
     )

@@ -2,7 +2,6 @@ package app.castora.receiver
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
@@ -129,14 +128,6 @@ class MainActivity : BaseActivity() {
             val tv =
                 LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK ==
                     Configuration.UI_MODE_TYPE_TELEVISION
-            val homeLandscape = !tv && isFullscreen && page == HomePage.Home && sources.isEmpty()
-            LaunchedEffect(homeLandscape, tv) {
-                if (tv) return@LaunchedEffect
-                val orientation =
-                    if (homeLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                if (requestedOrientation != orientation) requestedOrientation = orientation
-            }
             DisposableEffect(sources.isNotEmpty()) {
                 window.decorView.keepScreenOn = sources.isNotEmpty()
                 onDispose { window.decorView.keepScreenOn = false }

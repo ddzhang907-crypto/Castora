@@ -1,95 +1,65 @@
 #include "airplay.hpp"
-#include <codecvt>
-#include <locale>
+#include "plist.hpp"
 
 namespace castora::airplay {
 namespace {
-void be(std::string &out, uint64_t n, int width) {
-    for (int i = width - 1; i >= 0; i--)
-        out += static_cast<char>(n >> (8 * i));
+using V = plist::Value;
+
+V txt(const Identity &id, Service service) {
+    auto bytes = discovery_txt(id, service);
+    return V::data({bytes.begin(), bytes.end()});
 }
-void marker(std::string &out, uint8_t type, size_t length) {
-    if (length < 15) {
-        out += static_cast<char>(type | length);
-        return;
-    }
-    out += static_cast<char>(type | 15);
-    out += static_cast<char>(0x11);
-    be(out, length, 2);
-}
-std::string textObject(const std::string &text) {
-    std::string out;
-    if (text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ,:._-") ==
-        std::string::npos) {
-        marker(out, 0x50, text.size());
-        out += text;
-        return out;
-    }
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-    std::u16string units;
-    try {
-        units = convert.from_bytes(text);
-    } catch (const std::range_error &) {
-        units = u"Castora";
-    }
-    marker(out, 0x60, units.size());
-    for (char16_t unit : units)
-        be(out, unit, 2);
-    return out;
-}
-std::string number(uint32_t value) {
-    std::string out(1, '\x12');
-    be(out, value, 4);
-    return out;
-}
-std::string dataObject(const Bytes &value) {
-    std::string out;
-    marker(out, 0x40, value.size());
-    out.append(value.begin(), value.end());
-    return out;
+
+// The receiver requests a logical H.264 viewport, independent of panel size and rotation.
+V mirrorDisplay(const Identity &id) {
+    constexpr unsigned width = 1280, height = 720, fps = 30;
+    return V::dict({{"uuid", V::text(id.pairing_id)}, {"features", V::num(14)},
+                    {"width", V::num(width)}, {"height", V::num(height)},
+                    {"widthPixels", V::num(width)}, {"heightPixels", V::num(height)},
+                    {"widthPhysical", V::num(0)}, {"heightPhysical", V::num(0)},
+                    {"refreshRate", V::decimal(1.0 / fps)}, {"maxFPS", V::num(fps)},
+                    {"overscanned", V::flag(false)}, {"rotation", V::flag(false)}});
 }
 } // namespace
+
 std::string info_plist(const Identity &id) {
-    std::vector<std::pair<std::string, std::string>> fields{
-        {"deviceID", textObject(id.device_id)}, {"name", textObject(id.name)},
-        {"features", number(id.profile.features)}, {"manufacturer", textObject("Castora")},
-        {"model", textObject(id.profile.model)}, {"protocolVersion", textObject("1.0")},
-        {"sourceVersion", textObject(id.profile.source_version)}};
+    auto info = V::dict({{"deviceID", V::text(id.device_id)}, {"name", V::text(id.name)},
+                         {"features", V::num(id.profile.features)}, {"manufacturer", V::text("Castora")},
+                         {"model", V::text(id.profile.model)}, {"protocolVersion", V::text("1.0")},
+                         {"sourceVersion", V::text(id.profile.source_version)}});
     if (id.profile.has_raop()) {
-        fields.emplace_back("pi", textObject(id.pairing_id));
-        fields.emplace_back("statusFlags", number(4));
-        fields.emplace_back("vv", number(2));
-        fields.emplace_back("txtAirPlay", dataObject(discovery_txt(id, Service::AirPlay)));
-        fields.emplace_back("txtRAOP", dataObject(discovery_txt(id, Service::Raop)));
-        Bytes key;
+        auto &fields = info.fields;
+        fields["pi"] = V::text(id.pairing_id);
+        fields["macAddress"] = V::text(id.device_id);
+        fields["statusFlags"] = V::num(4);
+        fields["vv"] = V::num(2);
+        fields["txtAirPlay"] = txt(id, Service::AirPlay);
+        fields["txtRAOP"] = txt(id, Service::Raop);
+        std::string key;
         for (size_t i = 0; i < id.public_key.size(); i += 2)
-            key.push_back(static_cast<uint8_t>(std::stoul(id.public_key.substr(i, 2), nullptr, 16)));
-        fields.emplace_back("pk", dataObject(key));
+            key.push_back(static_cast<char>(std::stoul(id.public_key.substr(i, 2), nullptr, 16)));
+        fields["pk"] = V::data(std::move(key));
+        fields["displays"] = V::list({mirrorDisplay(id)});
+        // 44.1/48 kHz playback in Tracks and LiveDecoder. No microphone/uplink.
+        constexpr unsigned pcm16 = (3u << 10) | (3u << 14);
+        constexpr unsigned alac16 = (1u << 18) | (1u << 20);
+        constexpr unsigned aacStereo = 15u << 22;
+        std::vector<V> formats, latencies;
+        for (auto type : {100u, 101u}) {
+            formats.push_back(V::dict({{"type", V::num(type)}, {"audioInputFormats", V::num(0)},
+                                       {"audioOutputFormats", V::num(pcm16 | alac16 | aacStereo)}}));
+            latencies.push_back(V::dict({{"type", V::num(type)}, {"audioType", V::text("default")},
+                                         {"inputLatencyMicros", V::num(0)}, {"outputLatencyMicros", V::num(0)}}));
+        }
+        fields["audioFormats"] = V::list(std::move(formats));
+        fields["audioLatencies"] = V::list(std::move(latencies));
+        fields["initialVolume"] = V::decimal(0); // Relative stream gain, in dB.
     }
-    std::string dictionary;
-    marker(dictionary, 0xd0, fields.size());
-    for (size_t i = 0; i < fields.size() * 2; i++)
-        dictionary += static_cast<char>(i + 1);
-    std::vector<std::string> objects{dictionary};
-    for (const auto &entry : fields)
-        objects.push_back(textObject(entry.first));
-    for (const auto &entry : fields)
-        objects.push_back(entry.second);
-    std::string out = "bplist00";
-    std::vector<size_t> offsets;
-    for (const auto &object : objects) {
-        offsets.push_back(out.size());
-        out += object;
+    try {
+        return plist::encode(info);
+    } catch (const std::range_error &) {
+        info.fields["name"] = V::text("Castora");
+        return plist::encode(info);
     }
-    size_t table = out.size();
-    for (auto offset : offsets)
-        be(out, offset, 2);
-    out.append(6, '\0');
-    out += '\2';
-    out += '\1';
-    be(out, objects.size(), 8);
-    be(out, 0, 8);
-    be(out, table, 8);
-    return out;
 }
 } // namespace castora::airplay

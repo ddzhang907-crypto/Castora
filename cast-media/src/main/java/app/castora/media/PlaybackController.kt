@@ -74,6 +74,8 @@ class PlaybackController(context: Context) {
         time.value = MediaClock(MediaPhase.Buffering)
         val decoder = LiveDecoder({ w, h -> scope.launch {
             if (current.value?.id == id) {
+                // Keep the decoder buffer at the source size as Compose resizes its on-screen view.
+                surface?.holder?.setFixedSize(w, h)
                 current.update { it?.copy(firstFrame = true, aspect = w.toFloat() / maxOf(h,1)) }
                 time.update { it.copy(phase = MediaPhase.Playing) }
             }
@@ -199,6 +201,7 @@ class PlaybackController(context: Context) {
 
     private fun release() {
         current.value?.media?.resources?.close()
+        if (liveDecoder != null) surface?.holder?.setSizeFromLayout()
         liveDecoder?.close(); liveDecoder = null
         artworkTask = null // The session scope below owns and cancels its decode.
         current.value = null
