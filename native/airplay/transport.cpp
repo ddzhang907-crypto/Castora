@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "sdp.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -37,6 +38,8 @@ void Transport::reset(const LiveBackend &live) {
     tracks_ = Tracks{};
     music_ = Music{};
     owner_ = invalid;
+    announcer_ = invalid;
+    announced_ = {};
     event_ = Fd{};
     eventListener_ = Fd{};
     timing_ = Fd{};
@@ -46,6 +49,10 @@ void Transport::reset(const LiveBackend &live) {
     nextTiming_ = {};
 }
 void Transport::disconnected(Socket control, const LiveBackend &live) {
+    if (control == announcer_) {
+        announcer_ = invalid;
+        announced_ = {};
+    }
     if (owns(control))
         reset(live);
 }
@@ -101,7 +108,51 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
     auto sid = r.header("session");
     if (!sid.empty() && (!owns(control) || sid.substr(0, sid.find(';')) != session_))
         return {454};
+    if (r.method == "ANNOUNCE") {
+        if ((owner_ != invalid && !owns(control)) || (announcer_ != invalid && announcer_ != control))
+            return {453};
+        if (tracks_.any())
+            return {455};
+        if (r.header("content-type") != "application/sdp")
+            return {415};
+        plist::Value candidate;
+        int code = audio_sdp(r.body, candidate);
+        if (code == 200) {
+            announcer_ = control;
+            announced_ = std::move(candidate);
+        }
+        return {code};
+    }
     if (r.method == "SETUP") {
+        if (announcer_ != invalid && announcer_ != control)
+            return {453};
+        if (!r.header("transport").empty()) {
+            if (announcer_ != control)
+                return {455};
+            uint16_t ctl = 0, timing = 0;
+            if (!audio_transport(r.header("transport"), ctl, timing))
+                return {461};
+            using V = plist::Value;
+            auto session = setup(V::dict({{"timingPort", V::num(timing)}}), control, peer, live);
+            if (session.code != 200)
+                return session;
+            announced_.fields["controlPort"] = V::num(ctl);
+            auto ports = tracks_.configure(V::list({announced_}), ip_, live);
+            if (ports.code != 200) {
+                reset(live);
+                return ports;
+            }
+            auto description = plist::decode(ports.body);
+            const auto &stream = description.get("streams")->array.front();
+            return {200,
+                    {},
+                    {},
+                    false,
+                    "Session: " + session_ + "\r\nTransport: RTP/AVP/UDP;unicast;mode=record;server_port=" +
+                        std::to_string(stream.get("dataPort")->integer) +
+                        ";control_port=" + std::to_string(stream.get("controlPort")->integer) +
+                        ";timing_port=" + std::to_string(clockPort_) + "\r\n"};
+        }
         try {
             return setup(plist::decode(r.body), control, peer, live);
         } catch (const plist::Invalid &) {
@@ -110,6 +161,8 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
     }
     if (!owns(control))
         return {454};
+    if (r.method == "POST" && r.path == "/feedback")
+        return {};
     if (r.method == "TEARDOWN") {
         if (!r.body.empty()) {
             try {

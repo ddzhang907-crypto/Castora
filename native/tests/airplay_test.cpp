@@ -3,6 +3,7 @@
 #include "music.hpp"
 #include "alac.hpp"
 #include "remote_command.hpp"
+#include "sdp.hpp"
 #include <fstream>
 #include <iterator>
 #include <iostream>
@@ -146,6 +147,8 @@ int main() {
         using V=plist::Value;
         NetworkRuntime network;
         Tracks tracks;
+        uint16_t senderControlPort=0;
+        Fd senderControl=endpoint("127.0.0.1",SOCK_DGRAM,senderControlPort);
         bool active=false;
         int delivered=0;
         LiveBackend live;
@@ -155,7 +158,12 @@ int main() {
             expect(fmt==SampleFormat::Pcm16 && n==4 && std::string(p,n)=="badc" && pts==0 &&
                    rate==44100 && channels==2,"decoded RTP header and network PCM order");++delivered;return true;
         };
-        const auto reply=tracks.configure(V::list({V::dict({{"type",V::num(96)},{"ct",V::num(1)}})}),"127.0.0.1",live);
+        V stream;
+        expect(audio_sdp("m=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\n",stream)==200,"SDP PCM normalized");
+        V rejected;
+        expect(audio_sdp("m=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\na=fpaeskey:protected\r\n",rejected)==501,"protected SDP requires media authentication");
+        stream.fields["controlPort"]=V::num(senderControlPort);
+        const auto reply=tracks.configure(V::list({stream}),"127.0.0.1",live);
         expect(reply.code==200 && !active,"setup reserves transport only");
         auto description=plist::decode(reply.body);
         auto port=description.get("streams")->array.front().get("dataPort")->integer;
@@ -168,6 +176,15 @@ int main() {
             expect(tracks.poll(dst,live),"RTP receive");
         }
         expect(active && delivered==1,"deduplicated media admission");
+        auto later=packet;later[3]=2;
+        expect(sendto(sock.s,later.data(),static_cast<int>(later.size()),0,reinterpret_cast<const sockaddr*>(&dst),sizeof(dst))>0,"future audio");
+        expect(tracks.poll(dst,live) && delivered==1,"briefly hold out-of-order samples");
+        char nack[8]{};sockaddr_in ctl{};Length ctlSize=sizeof(ctl);
+        expect(recvfrom(senderControl.s,nack,8,0,reinterpret_cast<sockaddr*>(&ctl),&ctlSize)==8 &&
+               static_cast<uint8_t>(nack[1])==0xd5 && nack[4]==1 && nack[5]==1 && nack[7]==1,"request missing RTP packet");
+        auto wrapped=std::string("\x80\xd6\x00\x01",4)+packet;wrapped[7]=1;
+        expect(sendto(senderControl.s,wrapped.data(),static_cast<int>(wrapped.size()),0,reinterpret_cast<const sockaddr*>(&ctl),sizeof(ctl))>0,"retransmission");
+        expect(tracks.poll(dst,live) && delivered==3,"recovered missing sample and buffered successor");
         tracks.remove(96,live);expect(!active && !tracks.any(),"last track releases media");
     }
     const std::string uuid = "72bc81ae-07ae-4300-a1ce-779954c18bf6";

@@ -15,10 +15,13 @@ class Transport {
     void poll(const LiveBackend &live);
     void disconnected(net::Socket control, const LiveBackend &live);
     bool owns(net::Socket control) const { return owner_ == control && control != net::invalid; }
+    bool receiving(net::Socket control) const { return owns(control) && tracks_.receiving(); }
 
   private:
     std::string ip_;
     net::Socket owner_ = net::invalid;
+    net::Socket announcer_ = net::invalid;
+    plist::Value announced_;
     net::Fd eventListener_, event_, timing_;
     sockaddr_in sender_{};
     std::string session_;

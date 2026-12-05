@@ -11,6 +11,7 @@ class Tracks {
     bool audio() const { return audio_.s != net::invalid; }
     bool any() const { return mirror() || audio(); }
     int rate() const { return rate_; }
+    bool receiving() const { return lastMedia_!=Time::time_point{} && Time::now()-lastMedia_<std::chrono::seconds(30); }
     int start(const LiveBackend &live);
     void stop(const LiveBackend &live);
     void remove(uint64_t type, const LiveBackend &live);
@@ -26,9 +27,16 @@ class Tracks {
     uint32_t lastRtp_ = 0;
     uint64_t extendedRtp_ = 0;
     bool haveRtp_ = false;
+    uint16_t resendPort_=0,requestSeq_=0;
+    int payloadType_=96;
+    std::map<uint16_t,std::string> reorder_;
+    size_t reorderBytes_=0;
+    Time::time_point gapSince_{},lastMedia_{};
     int ct_ = 0, rate_ = 44100, channels_ = 2, samplesPerFrame_ = 352, nalWidth_ = 4;
     std::string records_, config_;
     bool videoIn(const char *, size_t, const LiveBackend &);
     bool audioIn(char *, size_t, const LiveBackend &);
+    bool enqueue(const sockaddr_in &,char *,size_t,const LiveBackend &);
+    bool drainAudio(const LiveBackend &);
 };
 } // namespace castora::airplay

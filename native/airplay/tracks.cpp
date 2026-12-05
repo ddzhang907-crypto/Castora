@@ -65,6 +65,8 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
     uint64_t id = mirrorId_;
     int ct = ct_, rate = rate_, channels = channels_;
     int frames = samplesPerFrame_;
+    uint16_t resend = resendPort_;
+    int pt = payloadType_;
     for (const auto &s : streams.array) {
         if (s.kind != V::Dict || s.get("shk") || s.get("ekey") || s.get("eiv") || number(s, "et") != 0)
             return {461};
@@ -93,6 +95,12 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
             if (frameSize == 0 || frameSize > 4096)
                 return {415};
             frames = static_cast<int>(frameSize);
+            auto remoteControl = number(s, "controlPort"), payload = number(s, "payloadType", 96);
+            if ((remoteControl && remoteControl < 1024) || remoteControl > 65535 || payload < 96 ||
+                payload > 127)
+                return {400};
+            resend = static_cast<uint16_t>(remoteControl);
+            pt = static_cast<int>(payload);
             if (audio() && (ct != ct_ || rate != rate_ || channels != channels_ || frames != samplesPerFrame_))
                 return {455};
         } else
@@ -127,6 +135,8 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
         rate_ = rate;
         channels_ = channels;
         samplesPerFrame_ = frames;
+        resendPort_ = resend;
+        payloadType_ = pt;
     }
     std::vector<V> result;
     for (const auto &s : streams.array) {
@@ -166,6 +176,9 @@ void Tracks::remove(uint64_t type, const LiveBackend &live) {
         audio_ = Fd{};
         audioControl_ = Fd{};
         haveRtp_ = false;
+        reorder_.clear();
+        reorderBytes_ = 0;
+        gapSince_ = {};
     }
     if (!any())
         stop(live);
@@ -174,6 +187,9 @@ void Tracks::flush(const LiveBackend &live) {
     if (recording && live.flush)
         live.flush();
     haveRtp_ = false;
+    reorder_.clear();
+    reorderBytes_ = 0;
+    gapSince_ = {};
 }
 void Tracks::watch(fd_set &r, Socket &top) const {
     for (auto fd : {mirrorListen_.s, mirror_.s, audio_.s, audioControl_.s})
@@ -282,6 +298,67 @@ bool Tracks::audioIn(char *bytes, size_t len, const LiveBackend &live) {
     return live.sample(format, data, size, static_cast<int64_t>(extendedRtp_ * 1000000 / rate_), rate_,
                        channels_);
 }
+bool Tracks::enqueue(const sockaddr_in &peer, char *data, size_t size, const LiveBackend &live) {
+    if (size <= 12 || (static_cast<uint8_t>(data[0]) >> 6) != 2 ||
+        (static_cast<uint8_t>(data[1]) & 127) != payloadType_)
+        return true;
+    const auto seq = static_cast<uint16_t>(be(data + 2, 2));
+    const int gap = haveRtp_ ? static_cast<int16_t>(seq - expectedSeq_) : 0;
+    if (gap < 0)
+        return true;
+    lastMedia_ = Time::now();
+    if (!gap || gap > 32 || reorderBytes_ + size > 256 * 1024) {
+        if (gap > 32 || reorderBytes_ + size > 256 * 1024) {
+            reorder_.clear();
+            reorderBytes_ = 0;
+            gapSince_ = {};
+        }
+        return audioIn(data, size, live) && drainAudio(live);
+    }
+    if (!reorder_.emplace(seq, std::string(data, size)).second)
+        return true;
+    reorderBytes_ += size;
+    if (gapSince_ == Time::time_point{}) {
+        gapSince_ = Time::now();
+        if (resendPort_) {
+            auto dst = peer;
+            dst.sin_port = htons(resendPort_);
+            ++requestSeq_;
+            std::array<unsigned char, 8> query{0x80,
+                                               0xD5,
+                                               static_cast<uint8_t>(requestSeq_ >> 8),
+                                               static_cast<uint8_t>(requestSeq_),
+                                               static_cast<uint8_t>(expectedSeq_ >> 8),
+                                               static_cast<uint8_t>(expectedSeq_),
+                                               0,
+                                               static_cast<uint8_t>(gap)};
+            sendto(audioControl_.s, reinterpret_cast<const char *>(query.data()), 8, send_flags,
+                   reinterpret_cast<const sockaddr *>(&dst), sizeof(dst));
+        }
+    }
+    return drainAudio(live);
+}
+bool Tracks::drainAudio(const LiveBackend &live) {
+    while (!reorder_.empty()) {
+        auto p = reorder_.find(expectedSeq_);
+        if (p == reorder_.end()) {
+            if (Time::now() - gapSince_ < std::chrono::milliseconds(45))
+                break;
+            p = std::min_element(reorder_.begin(), reorder_.end(), [&](const auto &a, const auto &b) {
+                return static_cast<uint16_t>(a.first - expectedSeq_) <
+                       static_cast<uint16_t>(b.first - expectedSeq_);
+            });
+        }
+        auto packet = std::move(p->second);
+        reorder_.erase(p);
+        reorderBytes_ -= packet.size();
+        if (!audioIn(packet.data(), packet.size(), live))
+            return false;
+    }
+    if (reorder_.empty())
+        gapSince_ = {};
+    return true;
+}
 bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
     if (recording && live.active && !live.active())
         return false;
@@ -302,6 +379,7 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
                     break;
                 if (!videoIn(buf, n, live))
                     return false;
+                lastMedia_ = Time::now();
             }
         }
     }
@@ -319,12 +397,13 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
                     static_cast<size_t>(n) == buf.size())
                     continue;
                 if (fd == audioControl_.s) {
-                    if ((static_cast<uint8_t>(buf[1]) & 127) == 86 && !audioIn(buf.data() + 4, n - 4, live))
+                    if ((static_cast<uint8_t>(buf[1]) & 127) == 86 &&
+                        !enqueue(peer, buf.data() + 4, n - 4, live))
                         return false;
-                } else if (!audioIn(buf.data(), n, live))
+                } else if (!enqueue(peer, buf.data(), n, live))
                     return false;
             }
         }
-    return true;
+    return drainAudio(live);
 }
 } // namespace castora::airplay

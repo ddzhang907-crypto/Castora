@@ -19,7 +19,7 @@ struct Client {
     Time::time_point deadline = Time::now() + 5s, ackAt{};
     Pairing pairing;
 };
-std::string encode(const Reply &r, const Request &req, bool close) {
+std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
     const char *reason = "Error";
     switch (r.code) {
     case 200:
@@ -78,8 +78,11 @@ std::string encode(const Reply &r, const Request &req, bool close) {
         out += "Connection: Upgrade\r\nUpgrade: PTTH/1.0\r\n";
     else
         out += std::string("Connection: ") + (close ? "close" : "keep-alive") + "\r\n";
-    if (req.method == "OPTIONS")
-        out += "Allow: OPTIONS, GET, POST\r\nPublic: OPTIONS, GET, POST\r\n";
+    if (req.method == "OPTIONS") {
+        const std::string methods = req.version=="RTSP/1.0" && raop
+            ? "OPTIONS, GET, POST, ANNOUNCE, SETUP, RECORD, FLUSH, SET_PARAMETER, GET_PARAMETER, TEARDOWN" : "OPTIONS, GET, POST";
+        out += "Allow: "+methods+"\r\nPublic: "+methods+"\r\n";
+    }
     if (!r.type.empty())
         out += "Content-Type: " + r.type + "\r\n";
     return out + r.headers + "Content-Length: " + std::to_string(r.body.size()) + "\r\n\r\n" + r.body;
@@ -277,7 +280,8 @@ struct Server::Impl {
                 r = {403};
                 c.close = true;
             } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
-                       (req.method == "SETUP" || req.method == "TEARDOWN" || req.method == "RECORD" ||
+                       (req.method == "ANNOUNCE" || req.method == "SETUP" || req.method == "TEARDOWN" || req.method == "RECORD" ||
+                        (req.method=="POST" && req.path=="/feedback") ||
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")) {
                 r = transport.request(req, c.fd.s, c.peer,live);
             } else {
@@ -308,9 +312,9 @@ struct Server::Impl {
                 c.close = false;
             }
         }
-        c.out = encode(r, req, c.close);
+        c.out = encode(r, req, c.close, id.profile.has_raop());
         c.sent = 0;
-        c.deadline = Time::now() + (c.reverseKey.empty() ? 30s : 180s);
+        c.deadline = Time::now() + (c.reverseKey.empty() && !transport.owns(c.fd.s) ? 30s : 180s);
     }
     void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
         dns();
@@ -344,7 +348,7 @@ struct Server::Impl {
         transport.poll(live);
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
-            bool done = (now >= c.deadline && !(transport.owns(c.fd.s) && c.in.empty())) || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
+            bool done = (now >= c.deadline && !(transport.receiving(c.fd.s) && c.in.empty())) || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
             if (!done && FD_ISSET(c.fd.s, &reads)) {
                 char buf[8192];
                 int count = recv(c.fd.s, buf, sizeof(buf), 0);
