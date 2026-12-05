@@ -40,7 +40,21 @@ std::string xml_plist(const std::string &body) {
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>" + body + "</dict></plist>";
 }
 std::string key(const std::string &name, const std::string &value) { return "<key>" + name + "</key>" + value; }
-std::string string(const std::string &s) { return "<string>" + s + "</string>"; }
+std::string string(const std::string &s) {
+    std::string xml = "<string>";
+    for (char c : s) {
+        if (c == '&')
+            xml += "&amp;";
+        else if (c == '<')
+            xml += "&lt;";
+        else if (c == '>')
+            xml += "&gt;";
+        else
+            xml += c;
+    }
+    return xml + "</string>";
+}
+std::string integer(uint64_t n) { return "<integer>" + std::to_string(n) + "</integer>"; }
 std::string num(double n) { return "<real>" + real(n) + "</real>"; }
 std::string flag(bool v) { return v ? "<true/>" : "<false/>"; }
 std::string field(const std::string &content, const std::string &keyName) {
@@ -191,11 +205,21 @@ std::string Control::client(const Request &r, const std::string &peer) {
 }
 void Control::tick(media::Backend &b) {
     snapshot_ = b.playback();
+    if (!owner_.empty() && !itemEnded_ && snapshot_.state == media::State::Ended) {
+        notice("type", "itemPlayedToEnd");
+        notice("state", "stopped", "ended");
+        notice("type", "itemRemoved");
+        notice("type", "currentItemChanged");
+        itemEnded_ = true;
+    }
     if (!owner_.empty() && snapshot_.state == media::State::Empty) {
+        if (!itemEnded_)
+            notice("type", "itemRemoved");
         previous_ = owner_;
         owner_.clear();
         uri_.clear();
         initial_ = 0;
+        properties_.clear();
     }
     if (initial_ > 0 && snapshot_.seekable && snapshot_.duration > 0) {
         auto offset =
@@ -208,28 +232,54 @@ void Control::tick(media::Backend &b) {
 std::string Control::event(const std::string &keyId) const {
     if (keyId != owner_ && keyId != previous_)
         return {};
-    return xml_plist(key("category", string("video")) +
-                     key("state", string(keyId == owner_ ? eventState(snapshot_) : "stopped")));
+    if (keyId == owner_ && itemEnded_ && !item_.empty())
+        return {};
+    auto body = key("category", string("video")) +
+                key("state", string(keyId == owner_ ? eventState(snapshot_) : "stopped"));
+    if (keyId == owner_ && !item_.empty())
+        body += key("uuid", string(item_)) + key("sessionID", integer(playerId_));
+    return xml_plist(body);
 }
-std::string Control::resourceEvent(const std::string &who, const ResourceBackend &resources) const {
-    using V = plist::Value;
+void Control::notice(const std::string &field, const std::string &value, const std::string &reason) {
+    if (item_.empty() || owner_.empty())
+        return;
+    auto body =
+        key("category", string("video")) + key(field, string(value)) + key("sessionID", integer(playerId_));
+    if (value != "currentItemChanged")
+        body += key("uuid", string(item_));
+    if (!reason.empty())
+        body += key("reason", string(reason));
+    if (notices_.size() >= 24)
+        notices_.pop_front();
+    notices_.emplace_back(owner_, xml_plist(body));
+}
+std::string Control::itemEvent(const std::string &who) {
+    auto it =
+        std::find_if(notices_.begin(), notices_.end(), [&](const auto &pair) { return pair.first == who; });
+    if (it == notices_.end())
+        return {};
+    auto message = std::move(it->second);
+    notices_.erase(it);
+    return message;
+}
+std::string Control::resourceEvent(const std::string &who, const ResourceBackend &resources) {
     if (!resources.take || who != owner_ || !virtual_url(uri_))
         return {};
     auto request = resources.take();
     if (!request)
         return {};
-    auto headers = V::dict({{"X-Playback-Session-Id", V::text(who.substr(who.find('|') + 1))}});
+    auto headers = key("X-Playback-Session-Id", string(who.substr(who.find('|') + 1)));
     if (!request->range.empty())
-        headers.fields.emplace("Range", V::text(request->range));
-    auto player = V::num(request->id + 2);
-    auto message = V::dict({{"FCUP_Response_ClientInfo", V::num(request->id)},
-                            {"FCUP_Response_ClientRef", V::num(request->id)},
-                            {"FCUP_Response_Headers", std::move(headers)},
-                            {"FCUP_Response_RequestID", V::num(request->id)},
-                            {"FCUP_Response_URL", V::text(request->uri)},
-                            {"sessionID", player}});
-    return plist::encode(V::dict(
-        {{"request", std::move(message)}, {"sessionID", player}, {"type", V::text("unhandledURLRequest")}}));
+        headers += key("Range", string(request->range));
+    const auto id = integer(request->id), player = integer(request->id + 2);
+    if (request->uri == uri_)
+        playerId_ = request->id + 2;
+    auto message = key("FCUP_Response_ClientInfo", id) + key("FCUP_Response_ClientRef", id) +
+                   key("FCUP_Response_Headers", "<dict>" + headers + "</dict>") +
+                   key("FCUP_Response_RequestID", id) + key("FCUP_Response_URL", string(request->uri)) +
+                   key("sessionID", player);
+    return xml_plist(key("type", string("unhandledURLRequest")) + key("sessionID", player) +
+                     key("request", "<dict>" + message + "</dict>"));
 }
 Reply Control::serve(const Request &r, const std::string &peer, media::Backend &b,
                      const ResourceBackend &resources) {
@@ -264,9 +314,53 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
                               (snapshot_.state == State::Ended || snapshot_.state == State::Error);
     if (!owner_.empty() && owner_ != who && !replaceEnded)
         return {409};
-    if (r.method == "POST" && path == "/action") {
+    if (path == "/getProperty" || path == "/setProperty") {
         using V = plist::Value;
         if (owner_ != who)
+            return {410};
+        if (query.empty() || query.size() > 64 ||
+            query.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") !=
+                query.npos)
+            return {400};
+        const bool write = path == "/setProperty";
+        if (write ? r.method != "PUT" : (r.method != "GET" && r.method != "POST"))
+            return {405};
+        if (!write && (query == "playbackAccessLog" || query == "playbackErrorLog"))
+            return info(key("errorCode", integer(0)));
+        auto answer = V::dict({{"errorCode", V::num(0)}});
+        try {
+            if (write) {
+                auto body = plist::decode(r.body);
+                auto v = body.get("value");
+                if (!v)
+                    return {400};
+                auto bytes = plist::encode(*v);
+                size_t total = bytes.size();
+                for (const auto &p : properties_)
+                    if (p.first != query)
+                        total += p.second.size();
+                if (total > 65536 || (!properties_.count(query) && properties_.size() >= 32))
+                    return {413};
+                properties_[query] = std::move(bytes);
+            } else {
+                auto it = properties_.find(query);
+                if (it != properties_.end())
+                    answer.fields["value"] = plist::decode(it->second);
+                else if (query == "selectedMediaArray" || query == "textMarkupArray")
+                    answer.fields["value"] = V::list({});
+                else
+                    answer.fields["errorCode"] = V::num(1);
+            }
+            return {200, plist::encode(answer), "application/x-apple-binary-plist"};
+        } catch (const plist::Invalid &) {
+            return {400};
+        }
+    }
+    if (path == "/feedback" && r.method == "POST" && who == owner_)
+        return {};
+    if (r.method == "POST" && path == "/action") {
+        using V = plist::Value;
+        if (owner_ != who && (previous_ != who || !owner_.empty()))
             return {410};
         try {
             const auto root = plist::decode(r.body);
@@ -274,6 +368,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             if (!params || params->kind != V::Dict)
                 return {400};
             auto type = root.string("type");
+            if (owner_.empty() && type != "playlistInsert")
+                return {410};
             if (type == "unhandledURLResponse") {
                 auto id = params->get("FCUP_Response_RequestID"),
                      status = params->get("FCUP_Response_StatusCode"), data = params->get("FCUP_Response_Data"),
@@ -334,6 +430,11 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
                                                                              : "";
             if (auto code = b.command({Action::Load, s->url, mime}))
                 return {code};
+            if (!itemEnded_)
+                notice("type", "itemRemoved");
+            properties_.clear();
+            playerId_ = 1;
+            itemEnded_ = false;
             if (owner_ != who)
                 previous_ = owner_;
             owner_ = who;
@@ -341,6 +442,7 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
             initial_ = s->start;
             seconds_ = s->seconds;
             item_ = s->item;
+            notice("type", "currentItemChanged");
         }
         if (auto code = b.command({Action::Play})) {
             b.command({Action::Stop});
@@ -398,6 +500,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
         bool ready = p.state == State::Playing || p.state == State::Paused || p.state == State::Stopped;
         auto dictionary =
             key("readyToPlay", flag(ready)) + key("playbackBufferEmpty", flag(p.state == State::Buffering));
+        if (!item_.empty())
+            dictionary += key("uuid", string(item_));
         if (p.state == State::Error)
             dictionary += key("error", "<dict>" + key("domain", string("CastoraMedia")) +
                                            key("code", "<integer>1</integer>") + "</dict>");

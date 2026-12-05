@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -87,6 +88,7 @@ struct ResourceRead {
 struct ResourceBackend {
     std::function<std::optional<ResourceRead>()> take;
     std::function<int(uint64_t, const std::string &, int, const std::string &, const std::string &)> deliver;
+    std::function<void()> retry;
 };
 class Pairing {
   public:
@@ -105,7 +107,9 @@ class Control {
     Reply serve(const Request &, const std::string &peer, media::Backend &, const ResourceBackend & = {});
     void tick(media::Backend &);
     std::string event(const std::string &owner) const;
-    std::string resourceEvent(const std::string &owner, const ResourceBackend &) const;
+    std::string resourceEvent(const std::string &owner, const ResourceBackend &);
+    std::string itemEvent(const std::string &owner);
+    void reverseLost(const std::string &who,const ResourceBackend &r) { if(who==owner_ && r.retry)r.retry(); }
     static std::string client(const Request &, const std::string &peer);
 
   private:
@@ -113,6 +117,11 @@ class Control {
     std::string owner_, uri_, item_, previous_;
     double initial_ = 0;
     bool seconds_ = false;
+    uint64_t playerId_ = 1;
+    std::deque<std::pair<std::string,std::string>> notices_;
+    std::map<std::string,std::string> properties_;
+    bool itemEnded_=false;
+    void notice(const std::string &field,const std::string &value,const std::string &reason = {});
     media::Playback snapshot_;
 };
 class Server {

@@ -58,10 +58,18 @@ std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
     case 431:
         reason = "Header Fields Too Large";
         break;
-    case 453: reason = "Not Enough Bandwidth"; break;
-    case 454: reason = "Session Not Found"; break;
-    case 455: reason = "Method Not Valid in This State"; break;
-    case 461: reason = "Unsupported Transport"; break;
+    case 453:
+        reason = "Not Enough Bandwidth";
+        break;
+    case 454:
+        reason = "Session Not Found";
+        break;
+    case 455:
+        reason = "Method Not Valid in This State";
+        break;
+    case 461:
+        reason = "Unsupported Transport";
+        break;
     case 501:
         reason = "Not Implemented";
         break;
@@ -79,9 +87,11 @@ std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
     else
         out += std::string("Connection: ") + (close ? "close" : "keep-alive") + "\r\n";
     if (req.method == "OPTIONS") {
-        const std::string methods = req.version=="RTSP/1.0" && raop
-            ? "OPTIONS, GET, POST, ANNOUNCE, SETUP, RECORD, FLUSH, SET_PARAMETER, GET_PARAMETER, TEARDOWN" : "OPTIONS, GET, POST";
-        out += "Allow: "+methods+"\r\nPublic: "+methods+"\r\n";
+        const std::string methods =
+            req.version == "RTSP/1.0" && raop
+                ? "OPTIONS, GET, POST, ANNOUNCE, SETUP, RECORD, FLUSH, SET_PARAMETER, GET_PARAMETER, TEARDOWN"
+                : "OPTIONS, GET, POST";
+        out += "Allow: " + methods + "\r\nPublic: " + methods + "\r\n";
     }
     if (!r.type.empty())
         out += "Content-Type: " + r.type + "\r\n";
@@ -103,7 +113,8 @@ struct Server::Impl {
     std::map<std::pair<std::string, int>, Time::time_point> lastTrace;
     std::mt19937 rng{std::random_device{}()};
     Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
-         const std::string &public_key) : transport(ip) {
+         const std::string &public_key)
+        : transport(ip) {
         require(prefix >= 1 && prefix <= 32, "Invalid interface prefix");
         auto addr = address(ip, 0);
         mask = 0xffffffffu << (32 - prefix);
@@ -164,7 +175,8 @@ struct Server::Impl {
                     continue;
                 if (active && (!(buf[2] & 0x80) || now - defended > 10s)) {
                     sendTo(multicast, announcement(id));
-                    if (buf[2] & 0x80) defended = now;
+                    if (buf[2] & 0x80)
+                        defended = now;
                     continue;
                 }
                 if (active)
@@ -209,7 +221,8 @@ struct Server::Impl {
             second = true;
         }
     }
-    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
+    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace,
+                 const LiveBackend &live, const ResourceBackend &resources) {
         if (!c.out.empty())
             return;
         if (!c.reverseKey.empty()) {
@@ -229,16 +242,20 @@ struct Server::Impl {
                 c.deadline = Time::now() + 180s;
             }
             if (!c.awaitAck) {
-                auto event = control->resourceEvent(c.reverseKey,resources);
-                const bool resource=!event.empty();
-                if(!resource)event=control->event(c.reverseKey);
-                if (!event.empty() && (resource || event != c.last)) {
+                auto event = control->itemEvent(c.reverseKey);
+                if (event.empty())
+                    event = control->resourceEvent(c.reverseKey, resources);
+                const bool queued = !event.empty();
+                if (!queued)
+                    event = control->event(c.reverseKey);
+                if (!event.empty() && (queued || event != c.last)) {
                     auto sep = c.reverseKey.find('|');
                     auto sid = c.reverseKey.substr(sep + 1);
-                    c.out = std::string("POST /event HTTP/1.1\r\nContent-Type: ") + (resource?"application/x-apple-binary-plist":"text/x-apple-plist+xml") + "\r\n" +
+                    c.out = std::string("POST /event HTTP/1.1\r\nContent-Type: text/x-apple-plist+xml\r\n") +
                             (sid.empty() ? "" : "X-Apple-Session-ID: " + sid + "\r\n") +
                             "Content-Length: " + std::to_string(event.size()) + "\r\n\r\n" + event;
-                    if(!resource)c.last = event;
+                    if (!queued)
+                        c.last = event;
                     c.awaitAck = true;
                     c.ackAt = Time::now() + 5s;
                 }
@@ -275,25 +292,33 @@ struct Server::Impl {
                 req.headers["x-apple-session-id"] = sid;
             if (req.path == "/pair-setup" || req.path == "/pair-verify") {
                 r = c.pairing.handle(req, id, crypto);
-                if (r.code != 200) c.close = true;
+                if (r.code != 200)
+                    c.close = true;
             } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
                 r = {403};
                 c.close = true;
             } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
-                       (req.method == "ANNOUNCE" || req.method == "SETUP" || req.method == "TEARDOWN" || req.method == "RECORD" ||
-                        (req.method=="POST" && req.path=="/feedback") ||
-                        req.method == "FLUSH" || req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")) {
-                r = transport.request(req, c.fd.s, c.peer,live);
+                       (req.method == "ANNOUNCE" || req.method == "SETUP" || req.method == "TEARDOWN" ||
+                        req.method == "RECORD" || (req.method == "POST" && req.path == "/feedback") ||
+                        req.method == "FLUSH" || req.method == "GET_PARAMETER" ||
+                        req.method == "SET_PARAMETER")) {
+                r = transport.request(req, c.fd.s, c.peer, live);
             } else {
-                r = mismatch ? Reply{400} : control->serve(req, c.peer, b,resources);
+                r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
             }
             const char *stage = nullptr;
-            if (req.path == "/pair-setup") stage = "identity";
-            else if (req.path == "/pair-verify") stage = "verify";
-            else if (req.path == "/fp-setup" || req.path == "/auth-setup") stage = "media-auth";
-            else if (req.method == "SETUP" || req.method == "ANNOUNCE") stage = "setup";
-            else if (req.method == "RECORD") stage = "record";
-            else if (req.path == "/play") stage = "video";
+            if (req.path == "/pair-setup")
+                stage = "identity";
+            else if (req.path == "/pair-verify")
+                stage = "verify";
+            else if (req.path == "/fp-setup" || req.path == "/auth-setup")
+                stage = "media-auth";
+            else if (req.method == "SETUP" || req.method == "ANNOUNCE")
+                stage = "setup";
+            else if (req.method == "RECORD")
+                stage = "record";
+            else if (req.path == "/play")
+                stage = "video";
             if (trace && stage) {
                 auto &last = lastTrace[{stage, r.code}];
                 if (last == Time::time_point{} || Time::now() - last >= 5s) {
@@ -316,7 +341,8 @@ struct Server::Impl {
         c.sent = 0;
         c.deadline = Time::now() + (c.reverseKey.empty() && !transport.owns(c.fd.s) ? 30s : 180s);
     }
-    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
+    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,
+              const LiveBackend &live, const ResourceBackend &resources) {
         dns();
         if (Time::now() >= mediaTick) {
             control->tick(b);
@@ -328,9 +354,9 @@ struct Server::Impl {
         Socket top = std::max(tcp.s, udp.s);
         FD_SET(tcp.s, &reads);
         FD_SET(udp.s, &reads);
-        transport.watch(reads,top);
+        transport.watch(reads, top);
         for (auto &c : clients) {
-            process(c, b, crypto, trace,live,resources);
+            process(c, b, crypto, trace, live, resources);
             top = std::max(top, c.fd.s);
             if (c.out.empty())
                 FD_SET(c.fd.s, &reads);
@@ -348,7 +374,8 @@ struct Server::Impl {
         transport.poll(live);
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
-            bool done = (now >= c.deadline && !(transport.receiving(c.fd.s) && c.in.empty())) || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
+            bool done = (now >= c.deadline && !(transport.receiving(c.fd.s) && c.in.empty())) ||
+                        (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
             if (!done && FD_ISSET(c.fd.s, &reads)) {
                 char buf[8192];
                 int count = recv(c.fd.s, buf, sizeof(buf), 0);
@@ -359,7 +386,7 @@ struct Server::Impl {
                     if (c.in.size() > 8192 + 2 * 1024 * 1024 + 8192)
                         done = true;
                     else
-                        process(c, b, crypto, trace,live,resources);
+                        process(c, b, crypto, trace, live, resources);
                 }
             } else if (!done && FD_ISSET(c.fd.s, &writes)) {
                 int sent =
@@ -373,7 +400,9 @@ struct Server::Impl {
                 }
             }
             if (done) {
-                transport.disconnected(c.fd.s,live);
+                if (!c.reverseKey.empty())
+                    control->reverseLost(c.reverseKey, resources);
+                transport.disconnected(c.fd.s, live);
                 it = clients.erase(it);
             } else
                 ++it;
@@ -393,7 +422,8 @@ Server::Server(const std::string &ip, int prefix, std::string name, const std::s
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }
-void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live, const ResourceBackend &resources) {
-    impl_->pump(b, timeout, crypto, trace,live,resources);
+void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,
+                  const LiveBackend &live, const ResourceBackend &resources) {
+    impl_->pump(b, timeout, crypto, trace, live, resources);
 }
 } // namespace castora::airplay

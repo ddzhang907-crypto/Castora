@@ -48,6 +48,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
         if (!take || !deliver)
             throw std::runtime_error("Missing sender resource provider");
         castora::airplay::ResourceBackend resources;
+        auto retry = e->GetMethodID(cls, "retryResources", "()V");
+        if (!retry)
+            throw std::runtime_error("Missing sender resource callback");
+        resources.retry = [&] {
+            e->CallVoidMethod(callback, retry);
+            checked();
+        };
         resources.take = [&]() -> std::optional<castora::airplay::ResourceRead> {
             auto fields = static_cast<jobjectArray>(e->CallObjectMethod(callback, take));
             checked();

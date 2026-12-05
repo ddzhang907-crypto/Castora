@@ -1,4 +1,5 @@
 """Serve an owned HLS presentation over AirPlay's sender-assisted reverse channel."""
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -17,17 +18,25 @@ from airplay_wire import verify_discovery
 
 def exercise(host, port, files, serial, screenshot):
     sid = str(uuid.uuid4())
-    root = "mlhls://localhost/master.m3u8"
+    root = "mlhls://localhost/master.m3u8?item=owned&quality=source"
     seen = set()
     stopping = threading.Event()
+    ended = threading.Event()
+    stale = []
 
-    def request(path, body=None, expected=200, session=sid):
+    def request(path, body=None, expected=200, session=sid, method=None):
         with closing(HTTPConnection(host, port, timeout=5)) as http:
             headers = {"X-Apple-Session-ID": session}
             if body is not None:
                 headers["Content-Type"] = "application/x-apple-binary-plist"
-            http.request("GET" if body is None else "POST", path,
-                         plistlib.dumps(body, fmt=plistlib.FMT_BINARY) if body is not None else None, headers)
+            http.request(
+                method or ("GET" if body is None else "POST"),
+                path,
+                plistlib.dumps(body, fmt=plistlib.FMT_BINARY)
+                if body is not None
+                else None,
+                headers,
+            )
             reply = http.getresponse()
             payload = reply.read()
             assert reply.status == expected, (path, reply.status, expected)
@@ -46,35 +55,99 @@ def exercise(host, port, files, serial, screenshot):
                 k, v = line.decode().split(":", 1)
                 headers[k.lower()] = v.strip()
             event = plistlib.loads(stream.read(int(headers["content-length"])))
+            assert headers["content-type"] == "text/x-apple-plist+xml"
             sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            if (
+                event.get("type") == "itemPlayedToEnd"
+                and event.get("uuid") == "owned-intro"
+            ):
+                ended.set()
             if event.get("type") != "unhandledURLRequest":
                 continue
             packet = event["request"]
             url = packet["FCUP_Response_URL"]
             name = urlsplit(url).path.rsplit("/", 1)[1]
             assert packet["FCUP_Response_Headers"]["X-Playback-Session-Id"] == sid
-            payload = (b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nclip.m3u8\n" if url == root
-                       else (files / name).read_bytes())
-            params = {"FCUP_Response_URL": url, "FCUP_Response_RequestID": packet["FCUP_Response_RequestID"],
-                      "FCUP_Response_StatusCode": 0, "FCUP_Response_Data": payload}
+            payload = (
+                b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nhttp://localhost/castora/clip.m3u8\n"
+                if url == root
+                else (files / name).read_bytes()
+            )
+            params = {
+                "FCUP_Response_URL": url,
+                "FCUP_Response_RequestID": packet["FCUP_Response_RequestID"],
+                "FCUP_Response_StatusCode": 0,
+                "FCUP_Response_Data": payload,
+            }
             action = {"type": "unhandledURLResponse", "params": params}
             if not seen:
                 request("/action", action, expected=409, session=str(uuid.uuid4()))
-                request("/action", {**action, "params": {**params, "FCUP_Response_URL": root + "?old"}}, expected=409)
+                request(
+                    "/action",
+                    {
+                        **action,
+                        "params": {**params, "FCUP_Response_URL": root + "?old"},
+                    },
+                    expected=409,
+                )
             request("/action", action)
+            if not stale:
+                request(
+                    "/action", action
+                )  # An acknowledged FCUP body may be retransmitted.
+                stale.append(action)
             seen.add(name)
 
-    with socket.create_connection((host, port), timeout=10) as reverse, reverse.makefile("rb") as stream:
-        reverse.sendall((f"POST /reverse HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: PTTH/1.0\r\n"
-                         f"X-Apple-Session-ID: {sid}\r\nContent-Length: 0\r\n\r\n").encode())
+    with (
+        socket.create_connection((host, port), timeout=10) as reverse,
+        reverse.makefile("rb") as stream,
+    ):
+        reverse.sendall(
+            (
+                f"POST /reverse HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: PTTH/1.0\r\n"
+                f"X-Apple-Session-ID: {sid}\r\nContent-Length: 0\r\n\r\n"
+            ).encode()
+        )
         assert b" 101 " in stream.readline()
         while stream.readline() != b"\r\n":
             pass
         with ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(service, reverse, stream)
             try:
-                request("/play", {"Content-Location": root, "uuid": "owned-main", "Start-Position-Seconds": 2.0})
-                request("/action", {"type": "playlistRemove", "params": {"item": {"uuid": "previous-item"}}})
+                request(
+                    "/play",
+                    {
+                        "Content-Location": root,
+                        "uuid": "owned-intro",
+                        "Start-Position-Seconds": 15.0,
+                    },
+                )
+                assert ended.wait(13), (
+                    "sender did not receive the real end-of-item event"
+                )
+                request(
+                    "/action",
+                    {
+                        "type": "playlistInsert",
+                        "params": {
+                            "item": {
+                                "Content-Location": root,
+                                "uuid": "owned-main",
+                                "Start-Position-Seconds": 2.0,
+                            }
+                        },
+                    },
+                )
+                request(
+                    "/action",
+                    {
+                        "type": "playlistRemove",
+                        "params": {"item": {"uuid": "owned-intro"}},
+                    },
+                )
+                request("/action", stale[0], expected=410)
+                request("/setProperty?textMarkupArray", {"value": []}, method="PUT")
+                assert request("/getProperty?textMarkupArray")["value"] == []
                 end = time.monotonic() + 18
                 while time.monotonic() < end:
                     if task.done():
@@ -82,25 +155,44 @@ def exercise(host, port, files, serial, screenshot):
                     clock = request("/playback-info")
                     if clock.get("rate") == 1 and clock.get("position", 0) >= 3:
                         break
-                    time.sleep(.2)
+                    time.sleep(0.2)
                 else:
                     raise AssertionError(("renderer did not play", clock, seen))
-                assert {"master.m3u8", "clip.m3u8", "part000.ts"}.issubset(seen) and clock["duration"] >= 15
+                assert (
+                    {"master.m3u8", "clip.m3u8", "part000.ts"}.issubset(seen)
+                    and clock["duration"] >= 15
+                    and clock["uuid"] == "owned-main"
+                )
                 if screenshot:
-                    screenshot.write_bytes(subprocess.check_output(["adb", "-s", serial, "exec-out", "screencap", "-p"]))
-                print(f"PASS sender-assisted master, variant and {len(seen)-2} segments; Android clock "
-                      f"{clock['position']:.2f}/{clock['duration']:.2f}s; sender/item isolation")
+                    screenshot.write_bytes(
+                        subprocess.check_output(
+                            ["adb", "-s", serial, "exec-out", "screencap", "-p"]
+                        )
+                    )
+                print(
+                    f"PASS sender-assisted master, variant and {len(seen) - 2} segments; Android clock "
+                    f"{clock['position']:.2f}/{clock['duration']:.2f}s; natural end, same-URL handoff, late removal and stale response isolation"
+                )
             finally:
                 stopping.set()
-                request("/action", {"type": "playlistRemove", "params": {"item": {"uuid": "owned-main"}}})
+                request(
+                    "/action",
+                    {
+                        "type": "playlistRemove",
+                        "params": {"item": {"uuid": "owned-main"}},
+                    },
+                )
                 reverse.shutdown(socket.SHUT_RDWR)
                 task.result(timeout=6)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("local"); p.add_argument("receiver"); p.add_argument("fixtures", type=Path)
-    p.add_argument("--serial"); p.add_argument("--screenshot", type=Path)
+    p.add_argument("local")
+    p.add_argument("receiver")
+    p.add_argument("fixtures", type=Path)
+    p.add_argument("--serial")
+    p.add_argument("--screenshot", type=Path)
     args = p.parse_args()
     if args.screenshot and not args.serial:
         p.error("--screenshot requires --serial")

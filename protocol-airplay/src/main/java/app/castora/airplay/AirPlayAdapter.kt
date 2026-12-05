@@ -54,6 +54,7 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
 internal class AirPlayCallbacks(private val sessions: UrlSessions, private val identity: InstallationIdentity, private val live: LiveSessions) {
     private var reads: SenderReads? = null
     fun takeResource() = reads?.take()
+    fun retryResources() { reads?.retry() }
     fun deliverResource(id: Long, url: ByteArray, status: Int, range: ByteArray, data: ByteArray) =
         reads?.deliver(id, url.decodeToString(), status, range.decodeToString(), data) ?: 410
     fun openLive(mirror: Boolean) = runBlocking { live.open(mirror) }

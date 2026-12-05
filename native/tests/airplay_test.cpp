@@ -51,10 +51,9 @@ static void check_sender_resources(const Identity &id) {
     ResourceBackend reads;
     reads.take=[&]{return std::optional<ResourceRead>{{0,uri,"bytes=16-31"}};};
     expect(control.resourceEvent("other|session",reads).empty(),"only owner receives virtual URL");
-    auto issued=plist::decode(control.resourceEvent("sender|session",reads));
-    auto req=issued.get("request");
-    expect(req && req->get("FCUP_Response_RequestID")->integer==0 &&
-           req->get("FCUP_Response_Headers")->string("Range")=="bytes=16-31","first resource and range encoded");
+    auto issued=control.resourceEvent("sender|session",reads);
+    expect(issued.find("<key>FCUP_Response_RequestID</key><integer>0</integer>")!=issued.npos &&
+           issued.find("<key>Range</key><string>bytes=16-31</string>")!=issued.npos,"XML resource request and range");
     Request action=play; action.path="/action";
     auto response=V::dict({{"FCUP_Response_URL",V::text(uri)},{"FCUP_Response_RequestID",V::num(0)},
                            {"FCUP_Response_StatusCode",V::num(206)},{"FCUP_Response_Data",V::data("part")},
