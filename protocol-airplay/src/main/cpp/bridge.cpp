@@ -90,10 +90,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
         castora::airplay::LiveBackend live;
         auto metadata = e->GetMethodID(cls, "liveMetadata", "([B[B[B)V");
         auto progress = e->GetMethodID(cls, "liveProgress", "(JJZJ)V");
-        auto takeCommand = e->GetMethodID(cls, "takeLiveCommand", "()[J");
+        auto takeCommand = e->GetMethodID(cls, "takeLiveCommand", "(Z)[J");
+        auto remoteStatus = e->GetMethodID(cls, "liveRemoteStatus", "(ZI)V");
         auto ack = e->GetMethodID(cls, "ackLiveCommand", "(JZ)V");
         auto volume = e->GetMethodID(cls, "liveVolume", "(D)V");
-        if (!metadata || !progress || !volume || !takeCommand || !ack)
+        if (!metadata || !progress || !volume || !takeCommand || !ack || !remoteStatus)
             throw std::runtime_error("Missing music provider");
         live.metadata = [&](const std::string &title, const std::string &artist,
                             const std::optional<std::string> &art) {
@@ -110,19 +111,23 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_castora_airplay_NativeAirPlay_pum
                               static_cast<jboolean>(canSeek), static_cast<jlong>(revision));
             checked();
         };
-        live.command = [&]() -> std::optional<castora::airplay::MusicCommand> {
-            auto a = static_cast<jlongArray>(e->CallObjectMethod(callback, takeCommand));
+        live.remoteStatus = [&](bool controls, int state) {
+            e->CallVoidMethod(callback, remoteStatus, static_cast<jboolean>(controls), static_cast<jint>(state));
+            checked();
+        };
+        live.command = [&](bool seek) -> std::optional<castora::airplay::MusicCommand> {
+            auto a = static_cast<jlongArray>(e->CallObjectMethod(callback, takeCommand, static_cast<jboolean>(seek)));
             checked();
             if (!a)
                 return {};
-            if (e->GetArrayLength(a) != 3)
+            if (e->GetArrayLength(a) != 4)
                 throw std::runtime_error("Invalid music command");
-            jlong v[3];
-            e->GetLongArrayRegion(a, 0, 3, v);
+            jlong v[4];
+            e->GetLongArrayRegion(a, 0, 4, v);
             e->DeleteLocalRef(a);
             checked();
             return castora::airplay::MusicCommand{static_cast<uint64_t>(v[0]), static_cast<uint64_t>(v[1]),
-                                                  v[2]};
+                                                  v[2], static_cast<castora::airplay::MusicCommand::Kind>(v[3])};
         };
         live.ack = [&](uint64_t id, bool ok) {
             e->CallVoidMethod(callback, ack, static_cast<jlong>(id), static_cast<jboolean>(ok));

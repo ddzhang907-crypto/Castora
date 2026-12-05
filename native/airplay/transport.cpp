@@ -33,6 +33,7 @@ void timestamp(char *p) {
 }
 } // namespace
 void Transport::reset(const LiveBackend &live) {
+    dacp_.reset(live);
     remote_.cancel(live);
     remote_.cipher = RecordCipher{};
     eventKeys_ = {};
@@ -55,6 +56,7 @@ void Transport::disconnected(Socket control, const LiveBackend &live) {
     if (control == announcer_) {
         announcer_ = invalid;
         announced_ = {};
+        if (!owns(control)) dacp_.reset(live);
     }
     if (owns(control))
         reset(live);
@@ -189,8 +191,10 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                     }
                     for (const auto &s : streams->array) {
                         tracks_.remove(s.get("type")->integer, live);
-                        if (s.get("type")->integer == 96)
+                        if (s.get("type")->integer == 96) {
                             music_ = Music{};
+                            dacp_.reset(live);
+                        }
                     }
                     return {};
                 }
@@ -243,6 +247,7 @@ void Transport::poll(const LiveBackend &live, const Crypto &crypto) {
         remote_.cipher.keys = eventKeys_;
         secureEventUsed_ = eventKeys_.active();
     }
+    if (tracks_.audio() && !tracks_.mirror() && tracks_.recording) dacp_.poll(live, music_);
     remote_.poll(event_, live, music_.revision(), music_.duration(), crypto);
     if (tracks_.audio() && tracks_.recording)
         music_.publish(live, event_.s != invalid && !tracks_.mirror());

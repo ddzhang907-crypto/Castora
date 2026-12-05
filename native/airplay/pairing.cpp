@@ -17,10 +17,22 @@ Reply Pairing::handle(const Request &r, const Identity &id, const Crypto &crypto
     if (r.method != "POST") return {405};
     if (r.path == "/pair-setup") {
         if (body.size() != 32) return {400};
+        if (pending()) {
+            if (keyFetched_ || !r.header("cseq").empty()) return {403};
+            // A video sender without a cached key may fetch the identity between two challenges.
+            // Keep media gated and require the new transcript to be signed in full.
+            std::fill(cipher_.begin(), cipher_.end(), '\0');
+            cipher_.clear();
+            peer_.clear();
+            transcript_.clear();
+            awaitingFreshChallenge_ = true;
+        }
+        keyFetched_ = true;
         return {200, public_bytes(id), "application/octet-stream"};
     }
+    if (body.empty() && !pending() && !verified_) return {};
     if (body.size() != 68 || body[1] || body[2] || body[3]) return {400};
-    if (body[0] == 1 && !pending() && !verified_) {
+    if (body[0] == 1 && cipher_.empty() && !verified_) {
         auto client = body.substr(4, 32);
         auto exchange = crypto(Primitive::Agree, client, {});
         if (exchange.size() != 64) return {403};
@@ -35,9 +47,10 @@ Reply Pairing::handle(const Request &r, const Identity &id, const Crypto &crypto
         peer_ = body.substr(36);
         transcript_ = client + pub;
         cipher_ = std::move(cipher);
+        awaitingFreshChallenge_ = false;
         return {200, pub + encrypted, "application/octet-stream"};
     }
-    if (body[0] != 0 || !pending()) return {403};
+    if (body[0] != 0 || cipher_.empty()) return {403};
     // Both signatures use one continuous CTR stream, in opposite transcript order.
     auto plain = crypto(Primitive::AesCtr, cipher_, std::string(64, '\0') + body.substr(4));
     std::fill(cipher_.begin(), cipher_.end(), '\0');

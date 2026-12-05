@@ -12,7 +12,7 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
     @Volatile private var output: LiveOutput? = null
     @Volatile private var lease: Lease? = null
     private val commandIds = AtomicLong()
-    private class Seek(val id: Long, val revision: Long, val position: Long) {
+    private class Pending(val id: Long, val revision: Long, val position: Long, val command: SessionCommand) {
         val reply = CompletableDeferred<Boolean>()
         var sent = false
     }
@@ -22,7 +22,7 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
         if (admission != null) return 453
         val kind = if (mirror) ContentKind.Mirroring else ContentKind.Audio
         val life = Lease()
-        val offer = SessionOffer("AirPlay live", kind, true, if (mirror) emptySet() else setOf(SessionCommand.Seek))
+        val offer = SessionOffer("AirPlay live", kind, true, emptySet())
         val granted = input.admit(offer, life)
         if (granted !is Admission.Accepted) return 453
         admission = granted
@@ -40,6 +40,7 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
     }
     fun sample(format: Int, bytes: ByteBuffer, pts: Long, rate: Int, channels: Int): Boolean {
         val kind = LiveFormat.entries.getOrNull(format) ?: return false
+        if (lease?.sourcePaused == true) return true
         return output?.offer(kind, bytes, pts, rate, channels) == true
     }
     fun flush() = output?.flush()
@@ -48,7 +49,13 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
         lease?.updateTrack(revision, if (seekable) duration else -1)
         output?.progress(position,duration,seekable)
     }
-    fun takeCommand() = lease?.take()
+    fun remoteStatus(controls: Boolean, state: Int) {
+        val active = lease ?: return
+        if (state == 3 && !active.sourcePaused) output?.flush()
+        active.sourcePaused = state == 3
+        active.updateToggle(controls)
+    }
+    fun takeCommand(seek: Boolean) = lease?.take(seek)
     fun acknowledge(id: Long, ok: Boolean) { lease?.acknowledge(id,ok) }
     fun volume(gain: Float) = output?.volume(gain)
     fun active() = output != null
@@ -57,18 +64,29 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
     private inner class Lease : ProtocolSession {
         val opened = CompletableDeferred<LiveOutput?>()
         val started = CompletableDeferred<Boolean>()
-        private val pending = AtomicReference<Seek?>()
+        private val pending = AtomicReference<Pending?>()
+        private val controls = MutableStateFlow(emptySet<SessionCommand>())
+        @Volatile var sourcePaused = false
         @Volatile private var track = 0L
         @Volatile private var limit = -1L
         fun updateTrack(revision: Long, duration: Long) {
-            if (revision != track || duration < 0) pending.getAndSet(null)?.reply?.complete(false)
+            val old = pending.get()
+            if (old != null && (old.revision != revision || (old.command == SessionCommand.Seek && duration < 0)))
+                old.reply.complete(false)
             track = revision; limit = duration
+            controls.update { if (duration >= 0) it + SessionCommand.Seek else it - SessionCommand.Seek }
         }
-        fun take(): LongArray? {
+        fun updateToggle(enabled: Boolean) {
+            val toggles = setOf(SessionCommand.Pause, SessionCommand.Resume)
+            controls.update { if (enabled) it + toggles else it - toggles }
+            if (!enabled) pending.get()?.takeIf { it.command != SessionCommand.Seek }?.reply?.complete(false)
+        }
+        fun take(seek: Boolean): LongArray? {
             val p = pending.get() ?: return null
-            if (p.sent || p.reply.isCompleted) return null
+            if (p.sent || p.reply.isCompleted || seek != (p.command == SessionCommand.Seek)) return null
             p.sent = true
-            return longArrayOf(p.id,p.revision,p.position)
+            val kind = when (p.command) { SessionCommand.Seek -> 0L; SessionCommand.Pause -> 1L; SessionCommand.Resume -> 2L }
+            return longArrayOf(p.id, p.revision, p.position, kind)
         }
         fun acknowledge(id: Long, ok: Boolean) {
             pending.get()?.takeIf { it.id == id }?.reply?.complete(ok)
@@ -79,25 +97,28 @@ internal class LiveSessions(private val input: ReceiverInput, private val playba
             val connected = events.report(sequence, SessionEvent.Connected)
             started.complete(connected)
             if (!connected) return
-            stream.clock.map { it.phase }.distinctUntilChanged().collect {
+            val playbackEvents = stream.clock.map { it.phase }.distinctUntilChanged().map {
                 val phase = when (it) {
                     MediaPhase.Playing -> PlaybackState.Playing
                     MediaPhase.Paused -> PlaybackState.Paused
                     MediaPhase.Error -> PlaybackState.Failed
                     else -> PlaybackState.Buffering
                 }
-                events.report(++sequence, SessionEvent.Playback(phase))
+                SessionEvent.Playback(phase)
             }
+            merge(playbackEvents, controls.map { SessionEvent.Controls(it) }).collect { events.report(++sequence, it) }
         }
         override suspend fun control(command: SessionCommand, positionMs: Long?): Boolean {
-            if (command != SessionCommand.Seek || positionMs == null || positionMs !in 0..limit) return false
-            val p = Seek(commandIds.incrementAndGet(),track,positionMs)
+            if (command !in controls.value) return false
+            if (command == SessionCommand.Seek && (positionMs == null || positionMs !in 0..limit)) return false
+            val p = Pending(commandIds.incrementAndGet(), track, positionMs ?: 0, command)
             if (!pending.compareAndSet(null,p)) return false
             return try { withTimeoutOrNull(2200) { p.reply.await() } == true }
             finally { pending.compareAndSet(p,null) }
         }
         override suspend fun close() {
             updateTrack(0,-1)
+            updateToggle(false)
             started.complete(false)
             val stream = opened.await()
             if (output === stream) output = null

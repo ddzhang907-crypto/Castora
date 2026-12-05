@@ -5,6 +5,7 @@
 #include "tracks.hpp"
 #include "music.hpp"
 #include "remote_command.hpp"
+#include "dacp.hpp"
 
 namespace castora::airplay {
 class Transport {
@@ -16,6 +17,11 @@ class Transport {
     void disconnected(net::Socket control, const LiveBackend &live);
     bool owns(net::Socket control) const { return owner_ == control && control != net::invalid; }
     bool receiving(net::Socket control) const { return owns(control) && tracks_.receiving(); }
+    void identifyRemote(const Request &r, net::Socket control, const std::string &peer) {
+        if (owns(control) || control == announcer_) dacp_.identify(r, peer);
+    }
+    Bytes remoteQuery() { return tracks_.audio() && !tracks_.mirror() ? dacp_.query() : Bytes{}; }
+    void remoteAnnouncement(const Bytes &packet, const std::string &peer) { dacp_.discovered(packet, peer); }
 
   private:
     std::string ip_;
@@ -30,6 +36,7 @@ class Transport {
     Tracks tracks_;
     Music music_;
     RemoteCommand remote_;
+    Dacp dacp_;
     RecordKeys eventKeys_;
     bool secureEventUsed_=false;
     Reply setup(const plist::Value &body, net::Socket control, const std::string &peer,

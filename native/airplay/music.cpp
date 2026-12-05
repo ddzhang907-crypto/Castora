@@ -89,6 +89,7 @@ Reply Music::parameters(const Request &r, int rate) {
             artwork_ = "";
             position_ = 0;
             duration_ = -1;
+            senderProgress_ = false;
             clockDirty_ = true;
         }
         if (tags.id)
@@ -140,6 +141,7 @@ Reply Music::parameters(const Request &r, int rate) {
                 return {451};
         }
         if (clock) {
+            senderProgress_ = true;
             position_ = p;
             duration_ = d;
             clockDirty_ = true;
@@ -151,6 +153,13 @@ Reply Music::parameters(const Request &r, int rate) {
     } else
         return {415};
     return {};
+}
+void Music::fallback(int64_t position, int64_t duration) {
+    if (senderProgress_ || position < 0 || duration <= 0 || position > duration)
+        return;
+    position_ = position;
+    duration_ = duration;
+    clockDirty_ = true;
 }
 void Music::publish(const LiveBackend &live, bool seekable) {
     if (metadataDirty_ && live.metadata) {

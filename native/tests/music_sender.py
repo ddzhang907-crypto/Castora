@@ -145,7 +145,9 @@ def packets(codec):
     return (4 if codec == "aac" else 2), samples, encoded[1:]
 
 
-def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
+def phone_music(
+    local, host, port, serial, cover, output, codec, inspect=None, dacp=None
+):
     compression, samples, payloads = packets(codec)
     adb = ["adb", "-s", serial]
     subprocess.run(
@@ -170,7 +172,11 @@ def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
         c = stack.enter_context(control(host, port))
         timing = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         timing.bind((local, 0))
-        _, data = c.request("SETUP", {"timingPort": timing.getsockname()[1]})
+        _, data = c.request(
+            "SETUP",
+            {"timingPort": timing.getsockname()[1]},
+            headers=dacp.headers if dacp else None,
+        )
         event = stack.enter_context(
             socket.create_connection(
                 (host, plistlib.loads(data)["eventPort"]), timeout=6
@@ -233,7 +239,8 @@ def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
         )
         param(cover.read_bytes(), "image/png")
         param(b"progress: invalid\r\n", expected=400)
-        progress(12)
+        if not dacp:
+            progress(12)
         param(b"volume: -12.0\r\n")
         assert b"-12." in c.request("GET_PARAMETER", b"volume\r\n")[1]
         c.request("RECORD")
@@ -259,9 +266,14 @@ def phone_music(local, host, port, serial, cover, output, codec, inspect=None):
                 while time.monotonic() < end:
                     png = subprocess.check_output([*adb, "exec-out", "screencap", "-p"])
                     w, h = struct.unpack(">II", png[16:24])
-                    subprocess.check_call(
-                        [*adb, "shell", "input", "tap", str(w // 2), str(h // 2)]
-                    )
+                    if dacp:
+                        subprocess.check_call(
+                            [*adb, "shell", "input", "keyevent", "KEYCODE_DPAD_UP"]
+                        )
+                    else:
+                        subprocess.check_call(
+                            [*adb, "shell", "input", "tap", str(w // 2), str(h // 2)]
+                        )
                     tree = ui_tree(adb)
                     if (
                         b"Harbor Lights" in tree

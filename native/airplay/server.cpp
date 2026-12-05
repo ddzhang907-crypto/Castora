@@ -172,7 +172,10 @@ struct Server::Impl {
                 break;
             if (!local(peer) || ntohs(peer.sin_port) < 1024 || size > 9000)
                 continue;
-            auto reply = answer(Bytes(buf.begin(), buf.begin() + size), id, ntohs(peer.sin_port) != 5353);
+            Bytes packet(buf.begin(), buf.begin() + size);
+            if (ntohs(peer.sin_port) == 5353 && (buf[2] & 0x80))
+                transport.remoteAnnouncement(packet, ipof(peer));
+            auto reply = answer(packet, id, ntohs(peer.sin_port) != 5353);
             if (reply.route == DnsRoute::Conflict) {
                 if (ntohs(peer.sin_port) != 5353)
                     continue;
@@ -206,6 +209,8 @@ struct Server::Impl {
                 pending.push_back(std::move(reply.packet));
             }
         }
+        auto query = transport.remoteQuery();
+        if (!query.empty()) sendTo(multicast, query);
         if (!pending.empty() && now >= responseDue) {
             for (const auto &response : pending)
                 sendTo(multicast, response);
@@ -301,8 +306,10 @@ struct Server::Impl {
                 req.headers["x-apple-session-id"] = sid;
             if (id.profile.has_raop() && crypto && req.header("x-apple-hkp") == "4" &&
                 (req.path == "/pair-pin-start" || req.path == "/pair-setup")) {
-                if (req.path == "/pair-pin-start")
-                    r = (req.method == "POST" && !encrypted && req.body.empty()) ? Reply{} : Reply{400};
+                if (encrypted || transport.owns(c.fd.s) || c.pairing.pending() || c.pairing.verified())
+                    r = {455};
+                else if (req.path == "/pair-pin-start")
+                    r = (req.method == "POST" && !c.hap.pending() && req.body.empty()) ? Reply{} : Reply{400};
                 else if (!c.hap.pending() && Time::now() < nextHapChallenge)
                     r = {503};
                 else {
@@ -316,7 +323,7 @@ struct Server::Impl {
                 r = {403};
                 c.close = true;
             } else if (req.path == "/pair-setup" || req.path == "/pair-verify") {
-                r = c.pairing.handle(req, id, crypto);
+                r = (transport.owns(c.fd.s) || encrypted) ? Reply{455} : c.pairing.handle(req, id, crypto);
                 if (r.code != 200)
                     c.close = true;
             } else if (c.pairing.pending() && req.path != "/info" && req.method != "OPTIONS") {
@@ -328,6 +335,7 @@ struct Server::Impl {
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" ||
                         req.method == "SET_PARAMETER")) {
                 r = transport.request(req, c.fd.s, c.peer, live, c.hap.events);
+                if (r.code == 200) transport.identifyRemote(req, c.fd.s, c.peer);
             } else {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
             }

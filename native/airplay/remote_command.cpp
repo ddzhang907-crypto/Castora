@@ -88,7 +88,7 @@ void RemoteCommand::poll(net::Fd &event, const LiveBackend &live, uint64_t track
         event = Fd{};
     };
     if (!pending_ && live.command) {
-        auto request = live.command();
+        auto request = live.command(true);
         if (request) {
             if (request->revision != track || request->position < 0 || request->position > duration) {
                 if (live.ack)

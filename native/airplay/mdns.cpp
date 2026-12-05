@@ -1,4 +1,5 @@
 #include "airplay.hpp"
+#include "dacp.hpp"
 #include <algorithm>
 #include <set>
 
@@ -143,6 +144,45 @@ Bytes packet(const Identity &d, const std::vector<Record> &rr, uint32_t ttl, siz
 }
 } // namespace
 Bytes announcement(const Identity &d, bool goodbye) { return packet(d, records(d), goodbye ? 0 : 4500); }
+Bytes dacp_query(const std::string &id) {
+    Bytes b{0,0,0,0,0,1,0,0,0,0,0,0};
+    name(b, {"iTunes_Ctrl_" + id, "_dacp", "_tcp", "local"});
+    put16(b, 33);
+    put16(b, 1);
+    return b;
+}
+std::optional<std::pair<uint16_t,uint32_t>> dacp_srv(const Bytes &b, const std::string &id) {
+    if (b.size() < 12 || b.size() > 9000 || (u16(b,2) & 0xf80f) != 0x8000)
+        return {};
+    const auto questions=u16(b,4);
+    const unsigned records=u16(b,6)+u16(b,8)+u16(b,10);
+    if (questions>32 || records>96) return {};
+    size_t p=12;
+    for (unsigned i=0;i<questions;i++) {
+        Name q;
+        if (!readname(b,p,q) || p+4>b.size()) return {};
+        p+=4;
+    }
+    std::optional<std::pair<uint16_t,uint32_t>> found;
+    const Name instance{"iTunes_Ctrl_" + id, "_dacp", "_tcp", "local"};
+    for (unsigned i=0;i<records;i++) {
+        Name owner;
+        if (!readname(b,p,owner) || p+10>b.size()) return {};
+        auto type=u16(b,p), cl=u16(b,p+2), len=u16(b,p+8);
+        uint32_t ttl=uint32_t(u16(b,p+4))<<16 | u16(b,p+6);
+        p+=10;
+        if (p+len>b.size()) return {};
+        if (type==33 && (cl&0x7fff)==1 && equal(owner,instance)) {
+            if (len<7 || found || u16(b,p+4)<1024) return {};
+            size_t end=p+6;
+            Name host;
+            if (!readname(b,end,host) || host.empty() || end!=p+len) return {};
+            found=std::make_pair(u16(b,p+4),ttl);
+        }
+        p+=len;
+    }
+    return p==b.size()?found:std::nullopt;
+}
 Bytes probe(const Identity &d) {
     const auto all = records(d);
     std::set<Name> owners;

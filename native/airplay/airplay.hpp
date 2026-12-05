@@ -69,6 +69,7 @@ enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld };
 struct MusicCommand {
     uint64_t id, revision;
     int64_t position;
+    enum Kind { Seek, Pause, Resume } kind = Seek;
 };
 struct LiveBackend {
     std::function<int(bool)> open;
@@ -78,8 +79,9 @@ struct LiveBackend {
     std::function<void(const std::string &, const std::string &, const std::optional<std::string> &)> metadata;
     std::function<void(int64_t, int64_t, bool, uint64_t)> progress;
     std::function<void(double)> volume;
-    std::function<std::optional<MusicCommand>()> command;
+    std::function<std::optional<MusicCommand>(bool seek)> command;
     std::function<void(uint64_t,bool)> ack;
+    std::function<void(bool controls, int state)> remoteStatus;
 };
 struct ResourceRead {
     uint64_t id;
@@ -93,12 +95,12 @@ struct ResourceBackend {
 class Pairing {
   public:
     Reply handle(const Request &, const Identity &, const Crypto &);
-    bool pending() const { return !cipher_.empty(); }
+    bool pending() const { return awaitingFreshChallenge_ || !cipher_.empty(); }
     bool verified() const { return verified_; }
 
   private:
     std::string cipher_, transcript_, peer_;
-    bool verified_ = false;
+    bool verified_ = false, keyFetched_ = false, awaitingFreshChallenge_ = false;
 };
 class Control {
   public:

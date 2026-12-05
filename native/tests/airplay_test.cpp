@@ -4,6 +4,7 @@
 #include "alac.hpp"
 #include "remote_command.hpp"
 #include "hap.hpp"
+#include "dacp.hpp"
 #include "sdp.hpp"
 #include <fstream>
 #include <iterator>
@@ -123,7 +124,7 @@ static void check_remote_seek() {
     Fd event(accept(listener.s,nullptr,nullptr));expect(nonblock(event.s),"nonblocking event connection");
     std::optional<MusicCommand> request=MusicCommand{10,7,12500};
     std::vector<std::pair<uint64_t,bool>> replies;
-    LiveBackend live;live.command=[&]{auto r=request;request.reset();return r;};
+    LiveBackend live;live.command=[&](bool seek){expect(seek,"event only handles seek");auto r=request;request.reset();return r;};
     live.ack=[&](uint64_t id,bool ok){replies.emplace_back(id,ok);};
     RemoteCommand send;
     auto poll=[&]{send.poll(event,live,7,90000);};
@@ -173,6 +174,9 @@ int main() {
         expect(music.parameters(r,44100).code==200,"wrapping RTP progress");
         music.publish(live,false);
         expect(position==1000 && duration==2000,"progress uses negotiated sample units");
+        music.fallback(1500, 90000);
+        music.publish(live,false);
+        expect(position==1000 && duration==2000,"RAOP track clock takes precedence over a DACP poll");
         r.body="progress: 100/125/120\r\n";expect(music.parameters(r,44100).code==400,"inverted clock rejected");
         r.body="progress: 100/24100/0\r\n";expect(music.parameters(r,48000).code==200,"unknown duration");
         music.publish(live,false);expect(position==500 && duration==-1,"unknown duration stays unknown");
@@ -227,6 +231,24 @@ int main() {
         expect(sendto(senderControl.s,wrapped.data(),static_cast<int>(wrapped.size()),0,reinterpret_cast<const sockaddr*>(&ctl),sizeof(ctl))>0,"retransmission");
         expect(tracks.poll(dst,live) && delivered==3,"recovered missing sample and buffered successor");
         tracks.remove(96,live);expect(!active && !tracks.any(),"last track releases media");
+    }
+    {
+        auto tag = [](const std::string &name,const std::string &bytes) {
+            return name + std::string(3, '\0') + static_cast<char>(bytes.size()) + bytes;
+        };
+        const auto fields=tag("mstt",std::string("\0\0\0\xc8",4))+tag("caps",std::string(1,3));
+        auto status=dacp_status(tag("cmst",fields+tag("cast",std::string("\0\0\2\0",4))+tag("cant",std::string("\0\0\0\20",4))));
+        expect(status && status->state==3 && status->duration==512 && status->position==496,"DACP uses remaining track time");
+        expect(!dacp_status(tag("cmst",fields+tag("caps",std::string(1,4)))),"reject ambiguous source state");
+        expect(!dacp_status(tag("cmst",fields).substr(0,13)),"reject truncated status");
+        auto registration=dacp_query("ABCD");
+        registration[2]=0x84; registration[5]=0; registration[7]=1;
+        registration.insert(registration.end(),{0,0,0,30, 0,12, 0,0,0,0,0x13,0x89,4,'p','e','e','r',0});
+        auto service=dacp_srv(registration,"abcd");
+        expect(service && service->first==5001 && service->second==30,"resolve same DACP ID and TTL");
+        expect(!dacp_srv(registration,"ABC0"),"different sender service is ignored");
+        registration.pop_back();
+        expect(!dacp_srv(registration,"ABCD"),"incomplete SRV cannot supply a target");
     }
     const std::string uuid = "72bc81ae-07ae-4300-a1ce-779954c18bf6";
     const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";

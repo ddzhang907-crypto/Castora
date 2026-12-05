@@ -1,4 +1,5 @@
 """Verify a Castora receiver on the selected LAN. Uses Python cryptography on the sending side only."""
+
 import argparse
 from contextlib import closing
 from hashlib import sha512
@@ -15,14 +16,18 @@ def verify_pairing(host, port, advertised):
     sender_identity = signing.public_key().public_bytes_raw()
 
     def post(conn, path, payload):
-        conn.request("POST", path, payload, {"Content-Type": "application/octet-stream"})
+        conn.request(
+            "POST", path, payload, {"Content-Type": "application/octet-stream"}
+        )
         reply = conn.getresponse()
         return reply.status, reply.read()
 
     def challenge(conn):
         ephemeral = x25519.X25519PrivateKey.generate()
         sender = ephemeral.public_key().public_bytes_raw()
-        code, reply = post(conn, "/pair-verify", bytes([1, 0, 0, 0]) + sender + sender_identity)
+        code, reply = post(
+            conn, "/pair-verify", bytes([1, 0, 0, 0]) + sender + sender_identity
+        )
         assert code == 200 and len(reply) == 96, (code, len(reply))
         receiver = reply[:32]
         secret = ephemeral.exchange(x25519.X25519PublicKey.from_public_bytes(receiver))
@@ -41,10 +46,34 @@ def verify_pairing(host, port, advertised):
         assert post(first, "/pair-verify", finish) == (200, b"")
     with closing(HTTPConnection(host, port, timeout=5)) as conn:
         finish = challenge(conn)
-        assert post(conn, "/pair-verify", finish[:-1] + bytes([finish[-1] ^ 1]))[0] == 403
+        assert (
+            post(conn, "/pair-verify", finish[:-1] + bytes([finish[-1] ^ 1]))[0] == 403
+        )
     with closing(HTTPConnection(host, port, timeout=5)) as conn:
         assert post(conn, "/pair-verify", challenge(conn)) == (200, b"")
-    print("PASS installation signature, mutual pair-verify, independent connections, rejection and reconnect")
+    with closing(HTTPConnection(host, port, timeout=5)) as conn:
+        assert post(conn, "/pair-verify", b"") == (200, b"")
+        challenge(conn)
+        assert post(conn, "/pair-setup", sender_identity) == (
+            200,
+            advertised.public_bytes_raw(),
+        )
+        assert post(conn, "/pair-verify", challenge(conn)) == (200, b"")
+    with closing(HTTPConnection(host, port, timeout=5)) as conn:
+        stale = challenge(conn)
+        assert post(conn, "/pair-setup", sender_identity)[0] == 200
+        assert post(conn, "/pair-verify", stale)[0] == 403
+    with closing(HTTPConnection(host, port, timeout=5)) as conn:
+        challenge(conn)
+        assert post(conn, "/pair-setup", sender_identity)[0] == 200
+        assert post(conn, "/play", b"")[0] == 403
+    with closing(HTTPConnection(host, port, timeout=5)) as conn:
+        challenge(conn)
+        conn.request("POST", "/pair-pin-start", b"", {"X-Apple-HKP": "4"})
+        assert conn.getresponse().status == 455
+    print(
+        "PASS installation signature, mutual verification, cached-key reconnect and new challenge after key fetch; stale proofs and premature media rejected"
+    )
 
 
 if __name__ == "__main__":
@@ -53,4 +82,8 @@ if __name__ == "__main__":
     parser.add_argument("receiver")
     args = parser.parse_args()
     port, txt = verify_discovery(args.local, args.receiver, True)
-    verify_pairing(args.receiver, port, ed25519.Ed25519PublicKey.from_public_bytes(bytes.fromhex(txt["pk"])))
+    verify_pairing(
+        args.receiver,
+        port,
+        ed25519.Ed25519PublicKey.from_public_bytes(bytes.fromhex(txt["pk"])),
+    )

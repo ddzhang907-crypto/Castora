@@ -94,7 +94,11 @@ T005 的 `native/` 可用 CMake 在 Linux、Windows 和 Android 构建。DLNA �
 
 AirPlay 的 DNS-SD、mDNS、HTTP/RTSP 监听和设备信息由 C++ 提供。首页的投屏开关控制接收。发布构建通过 `_airplay._tcp` 声明视频 URL 与 HLS。内部 debug 构建按 XCast 已验证的无 PIN、H.264 配置同时公告 `_airplay._tcp` 和 `_raop._tcp`，使用同一个真实 IPv4 监听端口。两份 TXT 与 `/info`、`/server-info` 共用发现配置，包含本机身份、配对标识和公钥。debug 使用已有 Tink 和 Android Keystore 生成并保护每次安装独有的 Ed25519 身份。无 PIN 的 legacy 配对由 C++ 在单条控制连接内管理临时 X25519 协商及双方签名验证，Android 提供标准密码运算。[DNS-SD](https://www.rfc-editor.org/rfc/rfc6763) · [Tink 1.24.0](https://github.com/tink-crypto/tink-java/releases/tag/v1.24.0)
 
-视频链接接收支持二进制 plist 和文本选片、PTTH 状态事件、播放速率和进度控制。两个适配器通过 `UrlSessions` 竞争同一播放名额。镜像发现用于 Apple 发送端联调，Apple 原生发送端互操作、受授权的媒体密钥协商、实时画面和独立音频传输需分别验证。未实现的协商返回明确错误，不创建产品会话。转为发布能力前需确认相应的商用分发条件。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
+视频 URL 与 DLNA 通过 `UrlSessions` 竞争同一播放名额。Media3 直接读普通 HTTP(S) 媒体。对于发送端持有的 `mlhls` 和 `nfhls` 播放列表，C++ 通过 PTTH 请求资源并校对会话、请求编号和 URL，Android 的 DataSource 将响应交给播放器。换片或断开会取消待取资源。进度、自然结束与换片通知源自当前播放项的真实状态。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
+
+内部接收配置支持 RTSP/NTP 会话、明文 H.264 镜像和 RAOP 音乐。C++ 拆帧、重排与请求重传，解码 16 位 ALAC。Android 的 MediaCodec 和 AudioTrack 负责输出，按 SessionId 绑定 Surface。会话可通过临时 SRP 配对建立独立加密的控制与事件通道，并接收该控制连接协商的 ChaCha20-Poly1305 实时音频。当前缺少原生镜像使用的 FairPlay 媒体密钥协商，收到该请求时返回协议错误。[临时配对](https://openairplay.github.io/airplay-spec/pairing/hkp.html)
+
+独立音乐优先使用发送端报告的 RTP 曲目进度。拖动进度条后，接收端通过当前事件通道提交绝对时间，由发送端确认并回报位置。DACP 仅连接当前来源端发布的匹配服务，使用本次会话的 Active-Remote。来源端提供有效状态且明确支持暂停和继续时，core 才把这些操作开放给对应会话。缺少 RTP 曲目进度时可用来源端的 DACP 时长和剩余时间。
 
 协议适配器负责发现/广播、连接协商、协议状态、媒体输入及协议控制反馈；core 只理解通用会话意图与必要能力，不解析 SSDP、SOAP、RTSP 等报文。保留协议专有语义及能力差异；状态与错误映射应可追溯，不虚构统一能力。
 

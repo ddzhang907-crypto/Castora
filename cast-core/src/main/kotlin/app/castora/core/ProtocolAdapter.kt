@@ -74,4 +74,5 @@ fun interface SessionEvents {
 sealed interface SessionEvent {
     data object Connected : SessionEvent
     data class Playback(val state: PlaybackState) : SessionEvent
+    data class Controls(val available: Set<SessionCommand>) : SessionEvent
 }

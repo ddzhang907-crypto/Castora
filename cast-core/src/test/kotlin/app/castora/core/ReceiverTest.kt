@@ -7,6 +7,23 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReceiverTest {
+    @Test fun remoteControlsFollowTheActiveSessionsLatestCapabilityReport() = runTest {
+        withReceiver {
+            val music = TestSession()
+            val admission = dlna.input.admit(offer().copy(commands = emptySet()), music) as Admission.Accepted
+            runCurrent()
+            music.connected()
+            assertEquals(ControlResult.Unsupported, admission.control(SessionCommand.Pause))
+            val capabilities = mutableSetOf(SessionCommand.Pause)
+            assertTrue(music.events.report(2, SessionEvent.Controls(capabilities)))
+            capabilities.clear()
+            assertEquals(ControlResult.Accepted, admission.control(SessionCommand.Pause))
+            assertTrue(music.events.report(3, SessionEvent.Controls(emptySet())))
+            assertFalse(music.events.report(2, SessionEvent.Controls(setOf(SessionCommand.Pause))))
+            assertEquals(ControlResult.Unsupported, admission.control(SessionCommand.Pause))
+            assertEquals(listOf(SessionCommand.Pause), music.commands)
+        }
+    }
     @Test fun seekRoutesOnlyValidPositionsToTheOwningSession() = runTest {
         withReceiver {
             val video = TestSession()

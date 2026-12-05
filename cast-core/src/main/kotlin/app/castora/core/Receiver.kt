@@ -187,6 +187,10 @@ class Receiver(
                 if (session.phase != SessionPhase.Active) return false
                 session.copy(playback = event.state)
             }
+            is SessionEvent.Controls -> {
+                if (session.phase != SessionPhase.Active) return false
+                session.copy(commands = Collections.unmodifiableSet(event.available.toMutableSet()))
+            }
         }
         publish()
         true
