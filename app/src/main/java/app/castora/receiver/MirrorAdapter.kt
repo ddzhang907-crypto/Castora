@@ -18,6 +18,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal data class MirrorTile(val id: SessionId, val renderId: RenderId, val title: String, val surfaces: SessionSurfaceFactory)
+internal class ProtectedMirror(val renderer: RenderFactory, val surfaces: SessionSurfaceFactory)
 
 /** Keeps the wire connection and its decoder together. Castora owns admission, main audio and termination. */
 internal class MirrorAdapter(
@@ -26,6 +27,7 @@ internal class MirrorAdapter(
     private val renderer: RenderFactory,
     private val surfaces: SessionSurfaceFactory,
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val protectedMirror: ProtectedMirror? = null,
 ) : app.castora.core.ProtocolAdapter {
     // Protocol and renderer entry points are serialized on Main. Packet workers stay in their own backend.
     private val sources = mutableMapOf<SourceId, Stream>()
@@ -78,10 +80,14 @@ internal class MirrorAdapter(
         if (stream.context.startupId != context.startupId) return reject(RejectReason.EXPIRED)
         when (command) {
             is CastCommand.SetMedia -> {
-                if (stream.opening || stream.output != null || renderer.capabilities(command.media) == null) return reject(RejectReason.UNSUPPORTED)
+                if (stream.opening || stream.output != null) return reject(RejectReason.BUSY)
+                val secured = (command.media.input as? MediaInput.ContainerStream)?.protectedContent == true
+                val chosen = if (secured) protectedMirror?.renderer else renderer
+                if (chosen == null || chosen.capabilities(command.media) == null) return reject(RejectReason.UNSUPPORTED)
                 stream.opening = true
                 try {
-                    stream.load(command.media)
+                    stream.tileSurfaces = if (secured) checkNotNull(protectedMirror).surfaces else surfaces
+                    stream.load(command.media, chosen)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
                     android.util.Log.w("CastoraMirror", "Could not open mirror output", failure)
@@ -102,7 +108,7 @@ internal class MirrorAdapter(
         val sessions = sources.values.mapNotNull { it.snapshot }.associateBy { it.id }
         wire.publish(CastSnapshot(running = true, protocols = mapOf(wire.id to (wire.receiverState?.value ?: ReceiverState.STARTING)),
             sessions = sessions, audioOwnerSessionId = primary?.let { RenderId(it.value.toString()) }))
-        visible.value = sources.values.mapNotNull { s -> s.snapshot?.let { MirrorTile(s.admission.id, it.id, it.media.title, surfaces) } }
+        visible.value = sources.values.mapNotNull { s -> s.snapshot?.let { MirrorTile(s.admission.id, it.id, it.media.title, s.tileSurfaces) } }
     }
 
     private inner class Stream(val context: RequestContext) : ProtocolSession {
@@ -111,6 +117,7 @@ internal class MirrorAdapter(
         private val channel = CompletableDeferred<SessionEvents>()
         private var sequence = 0L
         var output: RenderSession? = null
+        var tileSurfaces = surfaces
         var opening = false
         var snapshot: CastSession? = null
         var peerEnded = false
@@ -129,10 +136,10 @@ internal class MirrorAdapter(
             publish()
         }
 
-        suspend fun load(media: MediaItem) {
+        suspend fun load(media: MediaItem, chosen: RenderFactory) {
             val id = RenderId(admission.id.value.toString())
             val events = channel.await()
-            val lease = renderer.create(id, media) { event ->
+            val lease = chosen.create(id, media) { event ->
                 withContext(main) {
                     if (sources[context.source] !== this@Stream || event.version != 1L) return@withContext
                     val state = when (event) {

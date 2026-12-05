@@ -43,10 +43,15 @@ class MiracastProtocolAdapter internal constructor(
     private var inputLease: MiracastInputLease? = null
     fun disableInput() { inputLease?.close(); peers.values.forEach { it.connection?.disableInput() } }
     val remoteInput = object : RemoteInputPort {
+        override fun observeAvailability(target: ControlTarget): Flow<Boolean> {
+            val session = snapshot.sessions[target.sessionId] ?: return flowOf(false)
+            val input = peers[session.source]?.connection?.input ?: return flowOf(false)
+            return input.available.map { it && available(target) }.distinctUntilChanged()
+        }
         override fun available(target: ControlTarget): Boolean {
             val session = snapshot.sessions[target.sessionId] ?: return false
             return extensions().uibc && session.controlTarget() == target &&
-                peers[session.source]?.connection?.input?.let { it.connected && it.capabilities.available } == true
+                peers[session.source]?.connection?.input?.available?.value == true
         }
         @Synchronized override fun open(target: ControlTarget): RemoteInputLease? {
             inputLease?.close()

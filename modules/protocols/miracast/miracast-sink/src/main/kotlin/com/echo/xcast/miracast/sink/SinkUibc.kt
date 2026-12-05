@@ -4,15 +4,20 @@ import com.echo.xcast.miracast.wire.*
 import java.net.*
 import java.util.ArrayDeque
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Host owns activation; negotiation alone never authorizes user input. */
 class SinkUibc : AutoCloseable {
+    private val readiness = MutableStateFlow(false)
+    val available = readiness.asStateFlow()
+    @Synchronized private fun updateReadiness() { readiness.value = connected && enabled && !closed && !paused && capabilities.available }
     @Volatile var capabilities = UibcCapabilities.NONE; private set
     @Volatile var connected = false; private set
     @Volatile private var enabled = false
     @Volatile private var active = false
     @Volatile private var paused = false
-    @Synchronized fun setPaused(value: Boolean) { paused = value; if (value) deactivate() }
+    @Synchronized fun setPaused(value: Boolean) { paused = value; if (value) deactivate(); updateReadiness() }
     @Volatile private var closed = false
     @Volatile private var socket: Socket? = null
     private var job: Job? = null
@@ -44,7 +49,7 @@ class SinkUibc : AutoCloseable {
         }
         queue.add(event); return true
     }
-    @Synchronized fun setEnabled(value: Boolean) { enabled = value; if (!value) deactivate() }
+    @Synchronized fun setEnabled(value: Boolean) { enabled = value; if (!value) deactivate(); updateReadiness() }
     fun configure(scope: CoroutineScope, local: InetAddress, peer: InetAddress, selected: UibcCapabilities,
         diagnostic: (String) -> Unit) {
         require(selected.available && selected.port != null)
@@ -52,14 +57,14 @@ class SinkUibc : AutoCloseable {
         job?.cancel(); runCatching { socket?.close() }
         synchronized(this) { active = false; queue.clear(); pointer = null }
         capabilities = UibcCapabilities.SUPPORTED.intersect(selected).copy(port = selected.port)
-        connected = false
+        connected = false; updateReadiness()
         val client = Socket(); socket = client
         job = scope.launch(Dispatchers.IO) {
             try {
                 client.bind(InetSocketAddress(local, 0)); client.connect(InetSocketAddress(peer, selected.port!!), 3000)
                 client.tcpNoDelay = true; client.soTimeout = 10
                 if (closed || socket !== client) return@launch
-                connected = true; diagnostic("UIBC connected capabilities=${capabilities.encode()}")
+                connected = true; updateReadiness(); diagnostic("UIBC connected capabilities=${capabilities.encode()}")
                 while (isActive && !closed) {
                     val event = synchronized(this@SinkUibc) { queue.pollFirst() }
                     if (event != null) {
@@ -76,9 +81,9 @@ class SinkUibc : AutoCloseable {
                 if (!closed) diagnostic("UIBC unavailable: ${failure.message}")
             } finally {
                 client.close()
-                if (socket === client) { connected = false; deactivate() }
+                if (socket === client) { connected = false; deactivate(); updateReadiness() }
             }
         }
     }
-    override fun close() { closed = true; connected = false; deactivate(); job?.cancel(); runCatching { socket?.close() } }
+    override fun close() { closed = true; connected = false; deactivate(); updateReadiness(); job?.cancel(); runCatching { socket?.close() } }
 }

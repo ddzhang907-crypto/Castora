@@ -41,4 +41,8 @@
     <string name="display_end">Disconnect</string>
     <string name="display_end_body">Select Disconnect on the sending device, or end sharing on this TV.</string>
     <string name="display_menu">Wireless displays</string>
+    <string name="display_input">Remote input</string>
+    <string name="display_protection">Protected content</string>
+    <string name="display_next_connection">Changes apply to the next wireless display connection.</string>
+    <string name="display_identity_needed">Protected content requires an authorized receiver identity on this TV.</string>
 </resources>

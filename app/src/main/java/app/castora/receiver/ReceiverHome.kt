@@ -73,6 +73,7 @@ internal fun ReceiverHome(
     toggle: () -> Unit,
     webCode: String? = null,
     displayReady: Boolean = false,
+    display: WirelessDisplay? = null,
     showWeb: () -> Unit = {},
 ) {
     var origin by rememberSaveable { mutableStateOf("guide") }
@@ -146,7 +147,7 @@ internal fun ReceiverHome(
                     )
             }
             when (page) {
-                HomePage.Settings -> ReceiverSettings(status, checked, toggle, tv)
+                HomePage.Settings -> ReceiverSettings(status, checked, toggle, tv, display)
                 HomePage.Guide -> CastingGuide(name, tv, back, displayReady)
                 HomePage.Home -> {
                     val connect = {

@@ -85,6 +85,7 @@ dependencies {
     "systemImplementation"(project(":protocol-miracast"))
     "systemImplementation"(project(":playback-miracast"))
     "systemImplementation"(project(":miracast-hdcp-api"))
+    "systemImplementation"(project(":miracast-hdcp-software"))
     "systemImplementation"(project(":miracast-sink"))
     implementation(project(":protocol-xcast"))
     implementation(project(":protocol-webcast"))

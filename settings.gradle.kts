@@ -40,6 +40,7 @@ listOf(
     "modules/protocols/miracast/miracast-wire",
     "modules/protocols/miracast/miracast-sink",
     "modules/protocols/miracast/miracast-hdcp-api",
+    "modules/protocols/miracast/miracast-hdcp-software",
     "modules/protocols/miracast/protocol-miracast",
     "modules/protocols/webcast/protocol-webcast",
     "modules/protocols/webcast/webcast-api",

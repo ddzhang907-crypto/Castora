@@ -33,14 +33,17 @@ class MainActivity : BaseActivity() {
         }
     private var awaitingSettingsGrant = false
 
-    private val requestNearby = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private val requestNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         host.refreshPermission()
-        if (!it) toast(R.string.display_permission_needed)
+        if (!host.hasNearbyPermission()) toast(R.string.display_permission_needed)
     }
 
     private fun enableRequested() {
         host.select(host.choice.value.protocols.ifEmpty { host.supported })
-        host.mirrors.display?.permission?.takeUnless { host.hasNearbyPermission() }?.let { requestNearby.launch(it) }
+        host.mirrors.display?.permission?.takeUnless { host.hasNearbyPermission() }?.let {
+            requestNearby.launch(if (it == android.Manifest.permission.ACCESS_FINE_LOCATION)
+                arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, it) else arrayOf(it))
+        }
     }
 
     private fun toggleReceiving(checked: Boolean) {
@@ -194,6 +197,7 @@ class MainActivity : BaseActivity() {
                         },
                         webCode = if (webGuide.online && !webGuide.busy) webGuide.code else null,
                         displayReady = receiver.protocols[CastProtocol.Miracast] == ListenerState.Listening,
+                        display = host.mirrors.display,
                         showWeb = { showWeb = true },
                     )
                     if (showWeb) WebPairing(webGuide, tv) { showWeb = false }

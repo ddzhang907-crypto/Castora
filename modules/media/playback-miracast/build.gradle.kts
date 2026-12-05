@@ -9,6 +9,8 @@ dependencies {
     implementation(project(":cast-ui-api"))
     implementation(project(":common"))
     implementation(project(":media-ts"))
+    implementation(project(":miracast-wire"))
+    implementation(project(":miracast-hdcp-api"))
     implementation(project(":playback-realtime"))
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)

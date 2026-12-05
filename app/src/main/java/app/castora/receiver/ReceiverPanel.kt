@@ -24,6 +24,7 @@ internal fun ReceiverSettings(
     checked: Boolean,
     toggle: () -> Unit,
     tv: Boolean,
+    display: WirelessDisplay? = null,
 ) {
     val initial = remember { FocusRequester() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -101,6 +102,20 @@ internal fun ReceiverSettings(
                                     .background(Color.White, CircleShape)
                             )
                         }
+                    }
+                    if (display != null) {
+                        val options by display.options.collectAsState()
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill(stringResource(R.string.display_input), { display.configure(options.copy(input = !options.input)) },
+                                selected = options.input, tv = tv, small = true,
+                                tone = if (options.input) PillTone.Selected else PillTone.Quiet)
+                            Pill(stringResource(R.string.display_protection), { display.configure(options.copy(protection = !options.protection)) },
+                                selected = options.protection, enabled = display.protectionAvailable, tv = tv, small = true,
+                                tone = if (options.protection) PillTone.Selected else PillTone.Quiet)
+                        }
+                        Text(stringResource(if (display.protectionAvailable) R.string.display_next_connection else R.string.display_identity_needed),
+                            style = Castora.text(14), color = Castora.secondary)
                     }
                 }
             }

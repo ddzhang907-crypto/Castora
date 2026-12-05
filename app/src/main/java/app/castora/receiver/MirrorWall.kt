@@ -98,6 +98,11 @@ internal fun MirrorWall(sources: List<WallSource>, state: ReceiverState, host: R
     val grid = if (expanded in ids && ids.size > 1) listOf(requireNotNull(expanded)) else ids
     val active = sources.first { it.id == selected }
     val remote = active.mirror?.takeIf { ids.size == 1 && state.sessions.size == 1 }
+    val inputPort = when (state.sessions.singleOrNull()?.protocol) {
+        app.castora.core.CastProtocol.Miracast -> host.mirrors.display?.input
+        app.castora.core.CastProtocol.XCast -> host.mirrors.remoteInput
+        else -> null
+    }
     val aspects = remember { mutableStateMapOf<SessionId, Float?>() }
     val guide by host.mirrors.guide.collectAsStateWithLifecycle()
     LaunchedEffect(ids) {
@@ -164,9 +169,9 @@ internal fun MirrorWall(sources: List<WallSource>, state: ReceiverState, host: R
                         list[i] = list[j]; list[j] = selected; order = list; activity++
                     }, tone = PillTone.Video, small = true, tv = tv)
                 }
-                if (remote != null) {
+                if (remote != null && inputPort != null) {
                     val target = remember(remote.id) { com.echo.xcast.api.ControlTarget(remote.renderId, 1) }
-                    val eligible by remember(target) { host.mirrors.remoteInput.observeAvailability(target) }.collectAsState(false)
+                    val eligible by remember(target, inputPort) { inputPort.observeAvailability(target) }.collectAsState(false)
                     if (eligible) Pill(stringResource(R.string.wall_control), { control = true }, tone = PillTone.Video, small = true, tv = tv)
                 }
                 if (host.mirrors.web != null && guide.online && !guide.busy)
@@ -174,7 +179,7 @@ internal fun MirrorWall(sources: List<WallSource>, state: ReceiverState, host: R
                 Pill(stringResource(R.string.wall_end), { confirm = selected }, tone = PillTone.Video, small = true, tv = tv)
             }
         }
-        if (control && remote != null) RemoteControls(remote, host.mirrors.remoteInput, aspects[remote.id], tv) { control = false }
+        if (control && remote != null && inputPort != null) RemoteControls(remote, inputPort, aspects[remote.id], tv) { control = false }
     }
     if (pair) WebPairing(guide, tv) { pair = false }
     confirm?.let { id ->

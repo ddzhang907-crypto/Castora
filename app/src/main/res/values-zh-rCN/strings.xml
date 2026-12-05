@@ -41,4 +41,8 @@
     <string name="display_end">结束共享</string>
     <string name="display_end_body">在发送端选择断开连接，或在电视上结束投屏。</string>
     <string name="display_menu">可用无线显示设备</string>
+    <string name="display_input">反向控制</string>
+    <string name="display_protection">受保护内容</string>
+    <string name="display_next_connection">设置将在下次无线显示连接时生效。</string>
+    <string name="display_identity_needed">播放受保护内容需要为本机配置获授权的接收端身份。</string>
 </resources>
