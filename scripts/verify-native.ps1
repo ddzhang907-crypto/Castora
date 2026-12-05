@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([ValidateSet('all','dlna','airplay')][string]$Protocol = 'all')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $cmake = (Get-Command cmake -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -16,7 +16,15 @@ if ($env:OS -eq 'Windows_NT') { $options += @('-G','Visual Studio 17 2022','-A',
 else { $options += @('-DCMAKE_BUILD_TYPE=Debug','-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer') }
 & $cmake @options
 if ($LASTEXITCODE) { throw 'Native Host configuration failed' }
-& $cmake --build $build --config Debug --parallel
+$targets = @()
+$filter = @()
+if ($Protocol -ne 'all') {
+    $Protocol = $Protocol.ToLowerInvariant()
+    $targets = @('--target', "${Protocol}_test", "${Protocol}_host")
+    $filter = @('-R', "^${Protocol}_")
+}
+Write-Host "Native Host: $Protocol"
+& $cmake --build $build --config Debug --parallel @targets
 if ($LASTEXITCODE) { throw 'Native Host compilation failed' }
-& $ctest --test-dir $build -C Debug --output-on-failure
+& $ctest --test-dir $build -C Debug --output-on-failure --no-tests=error @filter
 if ($LASTEXITCODE) { throw 'Native Host tests failed' }

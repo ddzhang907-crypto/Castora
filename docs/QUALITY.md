@@ -1,32 +1,55 @@
-# Castora — 工程质量与验收（V1.0）
+# Castora — 工程质量与验收
 
-> AGENTS.md 定义授权边界，PRODUCT.md、DESIGN.md、ARCHITECTURE.md 定义产品和工程要求。本文件记录验证命令、证据和验收范围。
+## 1. 按风险选择验证范围
 
-## 1. 每次任务的闭环
+先确定用户能观察到的结果，以及谁会受这次变更影响。同样是改一个按钮，改间距可走 L1，改变结束会话的行为则要检查会话生命周期。由开发者根据行为、依赖关系和风险选级，发现新的影响面时再扩大范围。
 
-1. 读取相关项目文档、代码及 git status；明确目标、影响范围、可观察验收标准。普通可逆任务自主实施，不逐步请示。
-2. 若触及 AGENTS.md 的重大决策边界，集中提出方案、取舍及推荐并取得批准；未涉及的工作可继续。
-3. 实现真实功能及适用的错误路径，更新必要测试；不制造假状态或为过检查而删测试、关闭 Lint、降低质量门槛。
-4. 执行适用验证、检查 git diff、自主修复并复验。只修复任务相关问题；不能解决时报告阻塞和证据。
-5. 交付简明结果：变更、实际命令与结果、证据路径、剩余风险、待负责人验收事项。未执行不等于通过。
+| 等级 | 适用场景 | 检查范围 |
+| --- | --- | --- |
+| L1 快速 | 文案、颜色、间距、局部布局 | 增量构建目标模块。UI 在现有设备上查看受影响的页面和状态。纯文档改动核对内容、引用和差异即可。 |
+| L2 功能 | 局部交互、普通业务、范围明确的缺陷 | 运行相关模块或测试类，交互变化时走一次实际操作路径。 |
+| L3 集成 | 共享控件、核心业务、协议、JNI 或跨模块契约 | 对变更模块和受影响的调用方运行测试，执行所选 Android 模块的 Lint，并构建最终 APK。协议模块另跑对应 Host 测试和 APK 原生库检查。按风险补测真实交互、网络或生命周期。 |
+| L4 完整 | 里程碑、重大重构、发布，以及 CI | 执行完整自动化门禁。里程碑和发布另按产品标准验收真机、兼容性、性能和授权。 |
 
-## 2. 一条基础检查命令
+## 2. 构建与自动化测试
 
-在项目根目录（Windows PowerShell 5.1 或 PowerShell 7；CI 使用 pwsh）：
+在项目根目录的 PowerShell 中运行。默认使用 Gradle 增量构建和构建缓存。可在 `-Module` 中列出直接受影响的模块和调用方，Gradle 会构建它们所需的依赖。
 
 ```powershell
-.\scripts\verify.ps1
+.\scripts\verify.ps1                                      # 本地默认 L1，构建 app debug APK
+.\scripts\verify.ps1 -Level L2 -Module cast-core -Tests 'app.castora.core.UrlSessionsTest'
+.\scripts\verify.ps1 -Level L3 -Module cast-core,cast-media,app
+.\scripts\verify.ps1 -Level L3 -Module protocol-airplay
+.\scripts\verify-native.ps1 -Protocol dlna                 # 仅验证该协议的 C++ Host 实现
+.\scripts\verify.ps1 -Level L4
 ```
 
-本地与 CI 均使用 JDK 17。将 `JAVA_HOME` 指向 JDK，使用 `ANDROID_HOME` 或本地 `local.properties` 的 `sdk.dir` 指定 SDK。安装 `platforms;android-37.0`、`build-tools;36.0.0`、`ndk;29.0.14206865`、`cmake;3.22.1`。Host 测试另需 Python 3 与 C++17 编译器（Windows 使用 VS 2022 C++ Build Tools，Linux 使用 GCC 或 Clang）。应用最低 API 为 24。Gradle 版本与分发包 SHA-256 在 `gradle/wrapper/gradle-wrapper.properties`，插件与库版本在 `gradle/libs.versions.toml`。[AGP 兼容表](https://developer.android.com/build/releases/agp-9-3-0-release-notes) · [Kotlin 兼容表](https://kotlinlang.org/docs/gradle-configure-project.html) · [Compose BOM 映射](https://developer.android.com/develop/ui/compose/bom/bom-mapping)
+L2 的 `-Tests` 接受一个 JVM 模块内的 Gradle 测试类名、方法名或匹配表达式，省略时运行该模块的测试。两个协议模块的业务测试位于 C++ Host，选择它们会运行对应 CTest 并编译 Android 模块。L2 交互测试若需要安装新 APK，再运行 L1 构建应用。
 
-脚本先通过 CMake/CTest 运行原生解析与真实套接字测试（Linux 启用 ASan/UBSan），再执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`（根目录选择器覆盖同名 Android 模块任务），并检查 app、cast-media、cast-core 的 JUnit XML 至少存在一项非跳过测试。后续新增 JVM 模块或变体时补充相应任务和报告检查，不削弱已有检查。默认报告路径随真实 AGP/Gradle 验证，若自定义报告路径同步调整脚本。测试报告数量不代表覆盖率或断言质量；禁止空测试。Wrapper 缺失、命令失败、基础测试未实际执行/复用有效结果均不能宣告通过。修改测试或质疑缓存时执行 `-Fresh`（重跑任务且禁用构建缓存）。
+L4 先构建两个 C++ Host 并运行全部 CTest（Linux 启用 ASan/UBSan），再执行 `assembleDebug testDebugUnitTest lintDebug :cast-core:test`。门禁检查 app、cast-core、cast-media 的 JUnit 报告各自含有非跳过测试，以及 APK 的 Native ABI 和 16 KB 对齐。L4 拒绝模块和测试过滤。CI 的 PR、main 推送和手动工作流显式运行 L4。支持分支保护时将 `android-check` 设为 main 合并必需检查，否则合并前人工核对其通过状态。CI 没有真实发送端，也没有发布权限。
 
-GitHub Actions 调用同一脚本，不重复维护验证命令。仅 PR、main push、人工触发，无签名和发布权限。与首次可构建工程一起提交 workflow；空仓库不应出现虚假绿色检查。若仓库套餐支持，首次 CI 成功后将 `android-check` 设为 main 合并必需检查；否则以人工检查 PR 状态作为门槛。不得绕过失败检查。CI 不安装模拟器、不访问真实发送端；执行记录与退出码只能证明已运行的检查。
+修改代码或测试后直接增量重跑对应检查。只有排查缓存或复现明确要求重跑全部任务时才加 `-Fresh`（Gradle 使用 `--rerun-tasks --no-build-cache`）。保留旧入口 `.\scripts\verify.ps1 -Fresh`，等同于 L4 加 `-Fresh`。
 
-## 3. UI/设备验证
+本地与 CI 使用 JDK 17。用 `JAVA_HOME` 指定 JDK，用 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 指定 Android SDK。SDK 包为 `platforms;android-37.0`、`build-tools;36.0.0`、`ndk;29.0.14206865`、`cmake;3.22.1`，最低 API 24。Host 测试需要 Python 3 与 C++17 编译器（Windows 使用 VS 2022 C++ Build Tools，Linux 使用 GCC 或 Clang）。版本与校验见 [Gradle Wrapper](../gradle/wrapper/gradle-wrapper.properties) 和 [Version Catalog](../gradle/libs.versions.toml)。
 
-优先在负责人连接的实体手机上验证功能和 UI，记录实际机型、网络与画面。首页检查横屏 16:9、功能入口和返回，其他页面按场景切换横竖屏。TV 遥控器、其他 Android 版本等手机无法覆盖的条件再用对应设备或模拟器补测。AirPlay 的 Apple 原生发送入口需在 iPhone、iPad 或 Mac 上单独验收。
+## 3. 在现有设备上检查一个页面
+
+优先复用负责人连接的实体测试手机，其次选已运行且能覆盖目标的模拟器。仅当输入方式、系统版本、尺寸或语言与这次修改有关时扩展覆盖。脚本不管理模拟器生命周期。
+
+```powershell
+adb devices -l
+$serial = 'emulator-5554'   # 换成选定的设备
+adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
+python scripts/test-home.py --serial $serial --page settings
+```
+
+`--page home|settings|guide` 检查指定页面并停留在该页，省略时默认首页。只需验证行为时直接操作相关入口。需要检查表现时加 `--screenshots build/harness/ui` 并实际看图，也可用 `.\scripts\screenshot.ps1 -Serial $serial -Name settings` 单独抓取当前画面。全局导航、共享画布或系统设置返回变化可选 `--page all`，执行原有冷启动、网络设置、接收开关展示、分步指南、常见问题及返回焦点回归。验证开关的真实启停可在已授予局域网权限的专用模拟器上加 `--exercise-switch`。
+
+品牌位图或解码内存变化时，可在选定设备上运行 `:app:connectedDebugAndroidTest`。该任务可能使用多台设备，运行前确认目标。运行证据放在已忽略的 `build/harness/`，避免保存私人画面或敏感日志。日常交付说明实际检查和结果即可。
+
+## 4. 协议联调与发布验收
+
+协议、网络、媒体或会话行为发生变化时，选择相关的真实发送与接收路径。分别记录 Host 测试、模拟器控制端、实体手机与 Apple 原生发送端的实测结果。发布前由负责人验收 API 24、代表性电视、真实 DLNA/AirPlay 设备、两路独立会话及适用的长时运行、隐私和商用许可。[产品发布标准](PRODUCT.md)
 
 在同一局域网的电脑运行 `python native/tests/airplay_wire.py --discover <电脑IPv4> <手机IPv4>` 可单独核对 debug 包的双服务枚举、解析、TXT 与信息端点。这个检查不会启动播放。
 
@@ -36,48 +59,7 @@ AirPlay 视频链接使用相同的媒体目录。为模拟器 ABI 编译 `nativ
 
 DLNA 的设备验证需要专用模拟器及局域网媒体源。用 NDK 的目标 ABI 编译器编译 `native/tests/android_peer.cpp`（例如 `x86_64-linux-android24-clang++ -std=c++17 -static-libstdc++ native/tests/android_peer.cpp -o build/harness/android-peer`）。准备两段可定位且长于八秒的自有媒体 `clip.mp4`、`song.wav` 和一张 `photo.png`。运行 `python scripts/test-dlna.py --serial emulator-5554 --peer build/harness/android-peer --media build/harness/fixtures --output build/harness/dlna`。控制端通过组播发现应用、发送 SOAP、读取实际媒体时钟并截屏。在同一 Wi-Fi 的手机媒体应用和实体电视上另行验证机型兼容性。Android 17 及以上需要允许本地网络权限。
 
-```powershell
-adb devices -l
-# 将示例序列号替换为选中的测试设备。触控启动入口使用 android.intent.category.LAUNCHER。
-$serial = 'emulator-5554'
-adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
-adb -s $serial shell am start -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n app.castora.receiver.debug/app.castora.receiver.MainActivity
-.\scripts\screenshot.ps1 -Name home-tv-focused -Serial $serial
-python scripts/test-home.py --serial $serial --screenshots build/harness/T003/home-smoke
-adb -s $serial shell input keyevent KEYCODE_DPAD_CENTER
-adb -s $serial shell input keyevent KEYCODE_BACK
-# 在专用测试设备上运行资源解码断言：
-.\gradlew.bat :app:connectedDebugAndroidTest
-```
-
-截图脚本使用设备临时文件和 adb pull，不通过 PowerShell 文本重定向传输 PNG；输出 `build/harness/screenshots/`。先确认选中的是测试设备，不抓取私人内容。Gradle 的设备测试可能面向多个已连接设备，按实际目标隔离设备并核验报告。
-
-首页回归脚本仅依赖 Python 3、ADB 与已安装的 debug APK。它冷启动选定的测试设备上的应用，使用 UI Automator 定位中英文操作项，通过实际方向键或点击验证指南、设置与返回。验证首页直达系统网络设置、单一接收开关、分步指南及常见问题。可省略 `--screenshots` 只测行为。
-
-`PassageArtworkTest` 直接解码随 APK 分发的两档 WebP，验证原生像素和位图分配上限。各设备的五次采样通过测试包的 `PassageArtworkTest` 日志标签输出。AndroidX Test Runner 只进入测试 APK。
-
-新 UI 或实质性变更必须按 DESIGN.md：真实安装运行→操作→截图→具备视觉理解能力的 AI 实际打开图片审查→修改复验。记录设备/API、分辨率、语言和状态。至少覆盖适用的默认/焦点、空/失败、内容布局、中文/英文及电视遥控器；手机/平板按影响范围验证。截图采集成功不是视觉审查完成；没有设备/视觉工具时标记未验证，不冒充通过。首版整体视觉基线需要负责人批准，之后一般局部优化由 AI 自主完成。自动化 UI 测试逐步积累，不在本阶段建设截图像素回归系统。
-
-## 4. 不同层级的证据
-
-| 检查 | 何时需要 | 证据 |
-| --- | --- | --- |
-| 构建/单测/Lint | 工程或代码变更后 | verify 脚本结果、Gradle 报告、真实断言 |
-| 设备/UI | 受影响的界面及生命周期 | 实际截图、交互测试、设备/API、失败记录 |
-| 投屏联调 | 协议/媒体/网络/会话变更 | 真实发送端、内容、会话组合、连接和回收结果 |
-| 性能/兼容 | 影响解码、并发、资源或发布 | 代表性 TV 真机、API 24+、重复/长时测试及实测指标 |
-| 发布 | V1.0 或正式发布 | PRODUCT.md 发布标准、商用许可、隐私及负责人批准 |
-
-本地证据只放忽略目录 `build/harness/`，检查 `.gitignore` 已忽略根目录和模块构建产物；否则加入 `/build/` 与 `**/build/`。不得提交密钥、私人投屏内容、真实设备敏感标识或敏感日志。重要可复现结论可以脱敏记录于相关测试或项目文档，不需要逐任务创建报告文件。
-
-## 5. 人工卡点与交付状态
-
-- 需求和重大技术/视觉/安全/授权决策：依据 AGENTS.md 事前确认。已批准产品及架构方向不重复请示。
-- 普通编码、单测、修复、局部 UI：自主执行；不擅自放宽门禁。变更审查、提交、推送、合并及发布遵循已有授权，未经授权不执行；初期由负责人确认合并。
-- 交付使用 `已通过 / 失败 / 未验证（原因） / 不适用（理由）` 区分各检查。基础检查失败、相关必要验证缺失、重大决策未批准都不得标为可发布。可以保留未完成的开发分支并明确进度，不将其作为完整功能交付。
-- AirPlay 合法实现及许可、真实 DLNA/AirPlay 联调、两路独立会话、完整投屏链路的 API 24 真机兼容性、代表性电视的视觉验收及正式发布仍需独立验证或确认。
-
-## 6. T001 初始化验证
+## 5. T001 初始化记录（历史）
 
 2026-12-04，本地故意改错一条设备型号断言，`:cast-core:test` 失败，`verify.ps1` 返回 1。还原断言后，`verify.ps1 -Fresh` 完成 debug 构建、app 2 项单测、core 3 项单测和 Lint。Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 

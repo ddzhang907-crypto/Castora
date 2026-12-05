@@ -13,7 +13,7 @@ PACKAGE = "app.castora.receiver.debug"
 RES = Path(__file__).resolve().parents[1] / "app/src/main/res"
 
 
-def run(serial, output, exercise_switch=False):
+def run(serial, output, exercise_switch=False, page="home"):
     labels = {}
     for locale in ("values", "values-zh-rCN"):
         for catalog in ("strings", "experience"):
@@ -151,44 +151,7 @@ def run(serial, output, exercise_switch=False):
             if n.get("package") == PACKAGE and n.get("content-desc") == "Castora 映界"
         )
 
-    try:
-        key("KEYCODE_WAKEUP")
-        category = "android.intent.category." + (
-            "LEANBACK_LAUNCHER" if tv else "LAUNCHER"
-        )
-        resolved = shell(
-            "cmd",
-            "package",
-            "resolve-activity",
-            "--brief",
-            "-a",
-            "android.intent.action.MAIN",
-            "-c",
-            category,
-            "-p",
-            PACKAGE,
-        ).splitlines()[-1]
-        assert resolved.startswith(PACKAGE + "/"), resolved
-        launch = shell(
-            "am",
-            "start",
-            "-S",
-            "-W",
-            "-a",
-            "android.intent.action.MAIN",
-            "-c",
-            category,
-            "-n",
-            resolved,
-        )
-        assert "Status: ok" in launch, launch
-        home = expect("guide", clickable=True)
-        home_rotation, home_brand = home.get("rotation"), brand_bounds(home)
-
-        def check_frame(view):
-            if view.get("rotation") == home_rotation:
-                assert brand_bounds(view) == home_brand, "Navigation moved or resized the shared header"
-
+    def check_home(view):
         states = (
             "reception_ready",
             "cast_off",
@@ -200,32 +163,9 @@ def run(serial, output, exercise_switch=False):
             "cast_denied",
             "cast_busy",
         )
-        assert words(home).intersection(set().union(*(labels[k] for k in states)))
-        capture("home")
-        net_labels = set().union(
-            *(v for k, v in labels.items() if k.startswith("network_"))
-        )
-        activate(net_labels, tv)
-        foreground = shell("dumpsys", "activity", "activities")
-        assert any(
-            "settings" in l.lower()
-            and PACKAGE not in l
-            and "resumedactivity" in l.lower()
-            for l in foreground.splitlines()
-        ), "Network shortcut did not open system settings"
-        for _ in range(3):
-            system_view = tree()
-            if button(system_view, labels["settings"]) is not None:
-                break
-            assert any(
-                "settings" in n.get("package", "").lower()
-                for n in system_view.iter("node")
-            )
-            key(4)
-        expect("guide", clickable=True)
-        act("settings", tv)
-        panel = expect("cast_receiving")
-        check_frame(panel)
+        assert words(view).intersection(set().union(*(labels[k] for k in states)))
+
+    def check_settings(panel):
         switches = [n for n in panel.iter("node") if n.get("checkable") == "true"]
         assert len(switches) == 1
         assert any(re.search(r"(Version |软件版本 )\d", s) for s in words(panel))
@@ -269,6 +209,95 @@ def run(serial, output, exercise_switch=False):
                 "PASS master switch, persisted choices, listening readiness and stopped state.",
                 flush=True,
             )
+
+    try:
+        key("KEYCODE_WAKEUP")
+        category = "android.intent.category." + (
+            "LEANBACK_LAUNCHER" if tv else "LAUNCHER"
+        )
+        resolved = shell(
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            category,
+            "-p",
+            PACKAGE,
+        ).splitlines()[-1]
+        assert resolved.startswith(PACKAGE + "/"), resolved
+        launch = shell(
+            "am",
+            "start",
+            *(["-S"] if page == "all" else []),
+            "-W",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            category,
+            "-n",
+            resolved,
+        )
+        assert "Status: ok" in launch, launch
+        if page != "all":
+            marker = {"home": "guide", "settings": "cast_receiving", "guide": "cast_apple"}[page]
+            view = tree()
+            on_page = (button(view, labels[marker]) is not None if page == "home"
+                       else bool(words(view).intersection(labels[marker])))
+            if not on_page:
+                if button(view, labels["back"]) is not None:
+                    key(4)
+                expect("guide", clickable=True)
+                if page != "home":
+                    act(page, tv)
+                view = expect(marker, clickable=page == "home")
+            if page == "settings":
+                check_settings(view)
+            else:
+                if page == "home":
+                    check_home(view)
+                else:
+                    for tab in ("cast_apple", "cast_apps", "cast_faq"):
+                        assert button(view, labels[tab]) is not None, tab
+                capture(page)
+            print(f"PASS {page} on {serial}", flush=True)
+            return
+        home = expect("guide", clickable=True)
+        home_rotation, home_brand = home.get("rotation"), brand_bounds(home)
+
+        def check_frame(view):
+            if view.get("rotation") == home_rotation:
+                assert brand_bounds(view) == home_brand, "Navigation moved or resized the shared header"
+
+        check_home(home)
+        capture("home")
+        net_labels = set().union(
+            *(v for k, v in labels.items() if k.startswith("network_"))
+        )
+        activate(net_labels, tv)
+        foreground = shell("dumpsys", "activity", "activities")
+        assert any(
+            "settings" in l.lower()
+            and PACKAGE not in l
+            and "resumedactivity" in l.lower()
+            for l in foreground.splitlines()
+        ), "Network shortcut did not open system settings"
+        for _ in range(3):
+            system_view = tree()
+            if button(system_view, labels["settings"]) is not None:
+                break
+            assert any(
+                "settings" in n.get("package", "").lower()
+                for n in system_view.iter("node")
+            )
+            key(4)
+        expect("guide", clickable=True)
+        act("settings", tv)
+        panel = expect("cast_receiving")
+        check_frame(panel)
+        check_settings(panel)
         key(4)
         act("guide", tv)
         guide = expect("guide_apple_1_title")
@@ -317,6 +346,8 @@ def run(serial, output, exercise_switch=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--page", choices=("home", "settings", "guide", "all"),
+                        help="Check one page on the installed app (default: home), or run the full navigation regression.")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument(
         "--exercise-switch",
@@ -324,4 +355,7 @@ if __name__ == "__main__":
         help="Cycle the master switch on a dedicated emulator with LAN access granted",
     )
     opts = parser.parse_args()
-    run(opts.serial, opts.screenshots, opts.exercise_switch)
+    page = opts.page or ("settings" if opts.exercise_switch else "home")
+    if opts.exercise_switch and page not in ("settings", "all"):
+        parser.error("--exercise-switch requires the settings page or the full regression")
+    run(opts.serial, opts.screenshots, opts.exercise_switch, page)
