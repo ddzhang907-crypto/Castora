@@ -76,7 +76,8 @@ void RemoteCommand::cancel(const LiveBackend &live) {
     incoming_.clear();
     sent_ = 0;
 }
-void RemoteCommand::poll(net::Fd &event, const LiveBackend &live, uint64_t track, int64_t duration) {
+void RemoteCommand::poll(net::Fd &event, const LiveBackend &live, uint64_t track, int64_t duration,
+                         const Crypto &crypto) {
     using namespace net;
     if (event.s == invalid) {
         cancel(live);
@@ -105,6 +106,10 @@ void RemoteCommand::poll(net::Fd &event, const LiveBackend &live, uint64_t track
                             std::to_string(body.size()) + "\r\n\r\n" + body;
                 sent_ = 0;
                 pending_ = *request;
+                if (!cipher.protect(outgoing_, crypto)) {
+                    lost();
+                    return;
+                }
                 deadline_ = Time::now() + std::chrono::milliseconds(1500);
             }
         }
@@ -133,7 +138,10 @@ void RemoteCommand::poll(net::Fd &event, const LiveBackend &live, uint64_t track
         lost();
         return;
     }
-    incoming_.append(buf, n);
+    if (!cipher.receive(buf, n, incoming_, crypto)) {
+        lost();
+        return;
+    }
     auto result = answer(incoming_, sequence_);
     if (result == Ack::More)
         return;

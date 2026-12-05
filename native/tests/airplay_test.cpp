@@ -3,6 +3,7 @@
 #include "music.hpp"
 #include "alac.hpp"
 #include "remote_command.hpp"
+#include "hap.hpp"
 #include "sdp.hpp"
 #include <fstream>
 #include <iterator>
@@ -22,8 +23,8 @@ static void check_pairing(const Identity &id) {
         case Primitive::Verify: return a == signer && b == peer + local + signature ? "\1" : "";
         case Primitive::Sha512: return std::string(64, 'h');
         case Primitive::AesCtr: return b;
+        default: return {};
         }
-        return {};
     };
     Pairing connection;
     Request first{"POST", "/pair-verify", "RTSP/1.0", std::string("\1\0\0\0", 4) + peer + signer};
@@ -33,6 +34,47 @@ static void check_pairing(const Identity &id) {
     expect(Pairing{}.handle(finish, id, primitives).code == 403, "proof belongs to its connection");
     expect(connection.handle(finish, id, primitives).code == 200 && connection.verified(), "confirmed proof");
     expect(connection.handle(finish, id, primitives).code == 403, "consumed proof");
+}
+static void check_record_framing() {
+    // The fake authenticates the exact key, nonce and two-byte length used by each call.
+    // Actual ChaCha20 and SRP interoperation are exercised by secure_sender on Android.
+    std::map<std::string, std::string> sealed;
+    Crypto crypto = [&](Primitive operation, const std::string &context, const std::string &payload) -> std::string {
+        if (operation == Primitive::Seal) {
+            expect(context.size() == 46 && !sealed.count(context), "distinct nonce for each output record");
+            sealed[context] = payload;
+            return payload + std::string(16, 't');
+        }
+        auto it = sealed.find(context);
+        return operation == Primitive::Open && it != sealed.end() && it->second + std::string(16, 't') == payload
+                   ? it->second : std::string{};
+    };
+    RecordCipher sender, receiver;
+    sender.keys = {std::string(32, 'a'), std::string(32, 'b')};
+    receiver.keys = {sender.keys.write, sender.keys.read};
+    const std::string original(2100, 'p');
+    auto wire = original;
+    expect(sender.protect(wire, crypto) && wire.size() == original.size() + 3 * 18, "split at 1024 bytes");
+    std::string result;
+    for (size_t at = 0; at < wire.size(); at += 31)
+        expect(receiver.receive(wire.data() + at, std::min<size_t>(31, wire.size()-at), result, crypto), "fragmented records");
+    expect(result == original, "whole encrypted response restored");
+    expect(!receiver.receive(wire.data(), 1042, result, crypto), "a consumed record cannot be replayed");
+    RecordCipher damaged;
+    damaged.keys = receiver.keys;
+    wire[100] ^= 1;
+    result.clear();
+    expect(!damaged.receive(wire.data(), 1042, result, crypto) && result.empty(), "corrupt tag delivers no plaintext");
+    RecordCipher invalidLength;
+    invalidLength.keys = receiver.keys;
+    expect(!invalidLength.receive("\x01\x04", 2, result, crypto), "reject oversized record before allocation");
+    TransientPair pairing;
+    RecordCipher control;
+    Request req{"POST", "/pair-setup", "HTTP/1.1", std::string("\6\1\3", 3)};
+    req.headers["x-apple-hkp"] = "4";
+    expect(pairing.setup(req, crypto, control).code == 403 && !control.keys.active(), "proof requires a challenge");
+    req.body = std::string("\6\1\1\6\1\1", 6);
+    expect(pairing.setup(req, crypto, control).code == 400 && !control.keys.active(), "reject duplicate TLV state");
 }
 static void check_sender_resources(const Identity &id) {
     using V = plist::Value;
@@ -190,6 +232,7 @@ int main() {
     const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     auto id = identity("Living.Room", uuid, "127.0.0.1", 7368, key);
     check_pairing(id);
+    check_record_framing();
     check_sender_resources(id);
     expect(id.name == "Living.Room" && id.device_id == "72:BC:81:AE:07:AE", "DNS label and local identity");
     auto ours = announcement(id);

@@ -10,9 +10,9 @@ namespace castora::airplay {
 class Transport {
   public:
     explicit Transport(std::string ip) : ip_(std::move(ip)) {}
-    Reply request(const Request &r, net::Socket control, const std::string &peer, const LiveBackend &live);
+    Reply request(const Request &r, net::Socket control, const std::string &peer, const LiveBackend &live, const RecordKeys & = {});
     void watch(fd_set &reads, net::Socket &top) const;
-    void poll(const LiveBackend &live);
+    void poll(const LiveBackend &live, const Crypto &crypto);
     void disconnected(net::Socket control, const LiveBackend &live);
     bool owns(net::Socket control) const { return owner_ == control && control != net::invalid; }
     bool receiving(net::Socket control) const { return owns(control) && tracks_.receiving(); }
@@ -30,6 +30,8 @@ class Transport {
     Tracks tracks_;
     Music music_;
     RemoteCommand remote_;
+    RecordKeys eventKeys_;
+    bool secureEventUsed_=false;
     Reply setup(const plist::Value &body, net::Socket control, const std::string &peer,
                 const LiveBackend &live);
     void reset(const LiveBackend &live);

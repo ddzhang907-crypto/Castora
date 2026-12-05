@@ -6,7 +6,7 @@ namespace castora::airplay {
 net::Fd endpoint(const std::string &ip, int type, uint16_t &port);
 class Tracks {
   public:
-    Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live);
+    Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live, bool secure=false);
     bool mirror() const { return mirrorListen_.s != net::invalid; }
     bool audio() const { return audio_.s != net::invalid; }
     bool any() const { return mirror() || audio(); }
@@ -17,7 +17,7 @@ class Tracks {
     void remove(uint64_t type, const LiveBackend &live);
     void flush(const LiveBackend &live);
     void watch(fd_set &reads, net::Socket &top) const;
-    bool poll(const sockaddr_in &peer, const LiveBackend &live);
+    bool poll(const sockaddr_in &peer, const LiveBackend &live, const Crypto & = {});
     bool recording = false;
 
   private:
@@ -34,9 +34,10 @@ class Tracks {
     Time::time_point gapSince_{},lastMedia_{};
     int ct_ = 0, rate_ = 44100, channels_ = 2, samplesPerFrame_ = 352, nalWidth_ = 4;
     std::string records_, config_;
+    std::string audioKey_;
     bool videoIn(const char *, size_t, const LiveBackend &);
     bool audioIn(char *, size_t, const LiveBackend &);
-    bool enqueue(const sockaddr_in &,char *,size_t,const LiveBackend &);
+    bool enqueue(const sockaddr_in &,char *,size_t,const LiveBackend &,const Crypto &);
     bool drainAudio(const LiveBackend &);
 };
 } // namespace castora::airplay

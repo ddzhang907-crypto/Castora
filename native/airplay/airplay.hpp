@@ -62,7 +62,7 @@ struct Reply {
     std::string headers;
 };
 // Platform crypto operates on bytes only. Connection state and the signed transcript belong to C++.
-enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr };
+enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr, Random, SrpPublic, SrpShared, Mac512, Seal, Open };
 using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
 using StageTrace = std::function<void(const char *, int)>;
 enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld };

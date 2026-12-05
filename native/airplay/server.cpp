@@ -18,6 +18,8 @@ struct Client {
     bool close = false, awaitAck = false;
     Time::time_point deadline = Time::now() + 5s, ackAt{};
     Pairing pairing;
+    TransientPair hap;
+    RecordCipher cipher;
 };
 std::string encode(const Reply &r, const Request &req, bool close, bool raop) {
     const char *reason = "Error";
@@ -112,6 +114,7 @@ struct Server::Impl {
     std::vector<Bytes> pending;
     std::map<std::pair<std::string, int>, Time::time_point> lastTrace;
     std::mt19937 rng{std::random_device{}()};
+    Time::time_point nextHapChallenge{};
     Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
          const std::string &public_key)
         : transport(ip) {
@@ -254,6 +257,11 @@ struct Server::Impl {
                     c.out = std::string("POST /event HTTP/1.1\r\nContent-Type: text/x-apple-plist+xml\r\n") +
                             (sid.empty() ? "" : "X-Apple-Session-ID: " + sid + "\r\n") +
                             "Content-Length: " + std::to_string(event.size()) + "\r\n\r\n" + event;
+                    if (!c.cipher.protect(c.out, crypto)) {
+                        c.out.clear();
+                        c.close = true;
+                        return;
+                    }
                     if (!queued)
                         c.last = event;
                     c.awaitAck = true;
@@ -270,6 +278,7 @@ struct Server::Impl {
         if (!parsed)
             return;
         Reply r;
+        bool encrypted = c.cipher.keys.active();
         if (parsed != 200) {
             r.code = parsed;
             c.close = true;
@@ -290,7 +299,23 @@ struct Server::Impl {
                 sid = c.session;
             if (!sid.empty())
                 req.headers["x-apple-session-id"] = sid;
-            if (req.path == "/pair-setup" || req.path == "/pair-verify") {
+            if (id.profile.has_raop() && crypto && req.header("x-apple-hkp") == "4" &&
+                (req.path == "/pair-pin-start" || req.path == "/pair-setup")) {
+                if (req.path == "/pair-pin-start")
+                    r = (req.method == "POST" && !encrypted && req.body.empty()) ? Reply{} : Reply{400};
+                else if (!c.hap.pending() && Time::now() < nextHapChallenge)
+                    r = {503};
+                else {
+                    if (!c.hap.pending())
+                        nextHapChallenge = Time::now() + 250ms;
+                    r = c.hap.setup(req, crypto, c.cipher);
+                }
+                if (r.code != 200)
+                    c.close = true;
+            } else if (c.hap.pending()) {
+                r = {403};
+                c.close = true;
+            } else if (req.path == "/pair-setup" || req.path == "/pair-verify") {
                 r = c.pairing.handle(req, id, crypto);
                 if (r.code != 200)
                     c.close = true;
@@ -302,7 +327,7 @@ struct Server::Impl {
                         req.method == "RECORD" || (req.method == "POST" && req.path == "/feedback") ||
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" ||
                         req.method == "SET_PARAMETER")) {
-                r = transport.request(req, c.fd.s, c.peer, live);
+                r = transport.request(req, c.fd.s, c.peer, live, c.hap.events);
             } else {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b, resources);
             }
@@ -338,6 +363,18 @@ struct Server::Impl {
             }
         }
         c.out = encode(r, req, c.close, id.profile.has_raop());
+        if (encrypted && !c.cipher.protect(c.out, crypto)) {
+            c.close = true;
+            c.out.clear();
+        }
+        if (!encrypted && c.cipher.keys.active() && !c.in.empty()) {
+            std::string pending = std::move(c.in);
+            c.in.clear();
+            if (!c.cipher.receive(pending.data(), pending.size(), c.in, crypto)) {
+                c.close = true;
+                c.in.clear();
+            }
+        }
         c.sent = 0;
         c.deadline = Time::now() + (c.reverseKey.empty() && !transport.owns(c.fd.s) ? 30s : 180s);
     }
@@ -371,7 +408,7 @@ struct Server::Impl {
             throw std::runtime_error("Socket poll failed");
         }
         auto now = Time::now();
-        transport.poll(live);
+        transport.poll(live, crypto);
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
             bool done = (now >= c.deadline && !(transport.receiving(c.fd.s) && c.in.empty())) ||
@@ -382,8 +419,8 @@ struct Server::Impl {
                 if (count <= 0)
                     done = count == 0 || !again();
                 else {
-                    c.in.append(buf, count);
-                    if (c.in.size() > 8192 + 2 * 1024 * 1024 + 8192)
+                    if (!c.cipher.receive(buf, count, c.in, crypto) ||
+                        c.in.size() > 8192 + 2 * 1024 * 1024 + 8192)
                         done = true;
                     else
                         process(c, b, crypto, trace, live, resources);

@@ -6,6 +6,7 @@ import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.PublicKeySign
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
+import com.google.crypto.tink.aead.internal.InsecureNonceChaCha20Poly1305
 import com.google.crypto.tink.integration.android.AndroidKeystore
 import com.google.crypto.tink.signature.SignatureConfig
 import com.google.crypto.tink.signature.Ed25519PublicKey
@@ -13,9 +14,12 @@ import com.google.crypto.tink.signature.PredefinedSignatureParameters
 import com.google.crypto.tink.subtle.Ed25519Verify
 import com.google.crypto.tink.subtle.X25519
 import java.io.IOException
+import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -42,6 +46,7 @@ internal fun loadIdentity(context: Context): InstallationIdentity {
         }
         val publicKey = handle.publicKeysetHandle.primary.key as Ed25519PublicKey
         val signer = handle.getPrimitive(config, PublicKeySign::class.java)
+        val random = SecureRandom()
         return InstallationIdentity(publicKey.publicKeyBytes.toByteArray().toHexString()) { op, key, data ->
             try {
                 when (op) {
@@ -61,6 +66,18 @@ internal fun loadIdentity(context: Context): InstallationIdentity {
                         init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, 0, 16, "AES"), IvParameterSpec(key, 16, 16))
                         doFinal(data)
                     }
+                    5 -> ByteArray(key.single().toInt().coerceIn(1, 64)).also(random::nextBytes)
+                    6, 7 -> srpMath(op, key, data)
+                    8 -> Mac.getInstance("HmacSHA512").run {
+                        init(SecretKeySpec(key, "HmacSHA512"))
+                        doFinal(data)
+                    }
+                    9, 10 -> {
+                        val cipher = InsecureNonceChaCha20Poly1305(key.copyOfRange(0, 32))
+                        val nonce = key.copyOfRange(32, 44)
+                        val aad = key.copyOfRange(44, key.size)
+                        if (op == 9) cipher.encrypt(nonce, data, aad) else cipher.decrypt(nonce, data, aad)
+                    }
                     else -> error("Unknown AirPlay cryptographic operation")
                 }
             } catch (_: GeneralSecurityException) {
@@ -73,4 +90,28 @@ internal fun loadIdentity(context: Context): InstallationIdentity {
     } catch (failure: GeneralSecurityException) {
         throw IOException("AirPlay discovery identity unavailable", failure)
     }
+}
+
+/** Platform big-integer arithmetic for SRP-6a. The native session owns inputs, proof checks and keys. */
+private fun srpMath(op: Int, secret: ByteArray, input: ByteArray): ByteArray {
+    fun number(bytes: ByteArray, start: Int, length: Int) = BigInteger(1, bytes.copyOfRange(start, start + length))
+    fun padded(number: BigInteger): ByteArray {
+        val bytes = number.toByteArray()
+        return ByteArray(384).also {
+            bytes.copyInto(it, (384 - bytes.size).coerceAtLeast(0), (bytes.size - 384).coerceAtLeast(0))
+        }
+    }
+    val modulus = number(input, 0, 384)
+    if (op == 6) {
+        val generator = BigInteger.valueOf(5)
+        val verifier = generator.modPow(number(secret, 0, 64), modulus)
+        val publicKey = (number(input, 384, 64) * verifier + generator.modPow(number(secret, 64, 32), modulus)).mod(modulus)
+        return padded(verifier) + padded(publicKey)
+    }
+    val senderPublic = number(input, 448, 384)
+    if (senderPublic.signum() == 0 || senderPublic >= modulus) return byteArrayOf()
+    val verifier = number(secret, 32, 384)
+    val base = (senderPublic * verifier.modPow(number(input, 384, 64), modulus)).mod(modulus)
+    if (base.signum() == 0) return byteArrayOf()
+    return padded(base.modPow(number(secret, 0, 32), modulus))
 }

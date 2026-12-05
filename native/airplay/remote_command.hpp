@@ -1,11 +1,13 @@
 #pragma once
 #include "../net/socket.hpp"
 #include "airplay.hpp"
+#include "hap.hpp"
 namespace castora::airplay {
 // One outstanding command on the sender's negotiated event TCP channel.
 class RemoteCommand {
   public:
-    void poll(net::Fd &event, const LiveBackend &, uint64_t track, int64_t duration);
+    void poll(net::Fd &event, const LiveBackend &, uint64_t track, int64_t duration, const Crypto & = {});
+    RecordCipher cipher;
     void cancel(const LiveBackend &);
 
   private:

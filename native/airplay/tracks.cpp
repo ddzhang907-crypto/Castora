@@ -56,21 +56,30 @@ bool configuration(const std::string &data, int &nalWidth, std::string &annex) {
     return true;
 }
 } // namespace
-Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBackend &live) {
+Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBackend &live, bool secure) {
     if (!live.sample || !live.open)
         return {501};
     if (streams.kind != V::Array || streams.array.empty() || streams.array.size() > 2)
         return {400};
     bool wantVideo = false, wantAudio = false;
+    std::string networkKey = audioKey_;
     uint64_t id = mirrorId_;
     int ct = ct_, rate = rate_, channels = channels_;
     int frames = samplesPerFrame_;
     uint16_t resend = resendPort_;
     int pt = payloadType_;
     for (const auto &s : streams.array) {
-        if (s.kind != V::Dict || s.get("shk") || s.get("ekey") || s.get("eiv") || number(s, "et") != 0)
+        if (s.kind != V::Dict || s.get("ekey") || s.get("eiv") || number(s, "et") != 0)
             return {461};
         const auto type = number(s, "type");
+        if (auto key = s.get("shk")) {
+            if (!secure || type != 96 || key->kind != V::Data || key->bytes.size() != 32)
+                return {461};
+            if (audio() && key->bytes != audioKey_)
+                return {455};
+            networkKey = key->bytes;
+        } else if (type == 96 && audio() && !audioKey_.empty())
+            return {455};
         if (type == 110) {
             if (wantVideo || !s.get("streamConnectionID"))
                 return {400};
@@ -85,7 +94,7 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
             auto compression = number(s, "ct", 2);
             if (compression != 1 && compression != 2 && compression != 4 && compression != 8)
                 return {415};
-            const auto hz = number(s, "sampleRate", 44100), ch = number(s, "channels", 2);
+            const auto hz = number(s, "sampleRate", number(s, "sr", 44100)), ch = number(s, "channels", 2);
             if ((hz != 44100 && hz != 48000) || (ch != 1 && ch != 2))
                 return {415};
             ct = static_cast<int>(compression);
@@ -135,6 +144,7 @@ Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBacke
         rate_ = rate;
         channels_ = channels;
         samplesPerFrame_ = frames;
+        audioKey_ = std::move(networkKey);
         resendPort_ = resend;
         payloadType_ = pt;
     }
@@ -173,6 +183,8 @@ void Tracks::remove(uint64_t type, const LiveBackend &live) {
         config_.clear();
     }
     if (type == 96 && audio()) {
+        std::fill(audioKey_.begin(), audioKey_.end(), 0);
+        audioKey_.clear();
         audio_ = Fd{};
         audioControl_ = Fd{};
         haveRtp_ = false;
@@ -298,10 +310,25 @@ bool Tracks::audioIn(char *bytes, size_t len, const LiveBackend &live) {
     return live.sample(format, data, size, static_cast<int64_t>(extendedRtp_ * 1000000 / rate_), rate_,
                        channels_);
 }
-bool Tracks::enqueue(const sockaddr_in &peer, char *data, size_t size, const LiveBackend &live) {
+bool Tracks::enqueue(const sockaddr_in &peer, char *data, size_t size, const LiveBackend &live,
+                     const Crypto &crypto) {
     if (size <= 12 || (static_cast<uint8_t>(data[0]) >> 6) != 2 ||
         (static_cast<uint8_t>(data[1]) & 127) != payloadType_)
         return true;
+    std::string authenticated;
+    if (!audioKey_.empty()) {
+        if (!crypto || size <= 36 || (data[0] & 63) != 0)
+            return true;
+        std::string context =
+            audioKey_ + std::string(4, '\0') + std::string(data + size - 8, 8) + std::string(data + 4, 8);
+        auto plain = crypto(Primitive::Open, context, std::string(data + 12, size - 20));
+        if (plain.empty() || plain.size() != size - 36)
+            return true;
+        authenticated.assign(data, 12);
+        authenticated += plain;
+        data = authenticated.data();
+        size = authenticated.size();
+    }
     const auto seq = static_cast<uint16_t>(be(data + 2, 2));
     const int gap = haveRtp_ ? static_cast<int16_t>(seq - expectedSeq_) : 0;
     if (gap < 0)
@@ -359,7 +386,7 @@ bool Tracks::drainAudio(const LiveBackend &live) {
         gapSince_ = {};
     return true;
 }
-bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
+bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live, const Crypto &crypto) {
     if (recording && live.active && !live.active())
         return false;
     if (mirror()) {
@@ -398,9 +425,9 @@ bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
                     continue;
                 if (fd == audioControl_.s) {
                     if ((static_cast<uint8_t>(buf[1]) & 127) == 86 &&
-                        !enqueue(peer, buf.data() + 4, n - 4, live))
+                        !enqueue(peer, buf.data() + 4, n - 4, live, crypto))
                         return false;
-                } else if (!enqueue(peer, buf.data(), n, live))
+                } else if (!enqueue(peer, buf.data(), n, live, crypto))
                     return false;
             }
         }

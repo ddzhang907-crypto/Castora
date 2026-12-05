@@ -34,6 +34,9 @@ void timestamp(char *p) {
 } // namespace
 void Transport::reset(const LiveBackend &live) {
     remote_.cancel(live);
+    remote_.cipher = RecordCipher{};
+    eventKeys_ = {};
+    secureEventUsed_ = false;
     tracks_.stop(live);
     tracks_ = Tracks{};
     music_ = Music{};
@@ -71,7 +74,7 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
     if (auto streams = body.get("streams")) {
         if (!owns(control))
             return {454};
-        auto reply = tracks_.configure(*streams, ip_, live);
+        auto reply = tracks_.configure(*streams, ip_, live, eventKeys_.active());
         if (reply.code == 200)
             reply.headers = "Session: " + session_ + "\r\n";
         return reply;
@@ -104,9 +107,13 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
             plist::encode(V::dict({{"eventPort", V::num(eventPort_)}, {"timingPort", V::num(clockPort_)}})),
             "application/x-apple-binary-plist", false, "Session: " + session_ + "\r\n"};
 }
-Reply Transport::request(const Request &r, Socket control, const std::string &peer, const LiveBackend &live) {
+Reply Transport::request(const Request &r, Socket control, const std::string &peer, const LiveBackend &live,
+                         const RecordKeys &eventKeys) {
     auto sid = r.header("session");
-    if (!sid.empty() && (!owns(control) || sid.substr(0, sid.find(';')) != session_))
+    sid = sid.substr(0, sid.find(';'));
+    // V2 realtime senders may use the implicit session 0 on their already paired control socket.
+    const bool implicit = sid == "0" && eventKeys_.active() && owns(control);
+    if (!sid.empty() && (!owns(control) || (sid != session_ && !implicit)))
         return {454};
     if (r.method == "ANNOUNCE") {
         if ((owner_ != invalid && !owns(control)) || (announcer_ != invalid && announcer_ != control))
@@ -154,7 +161,10 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
                         ";timing_port=" + std::to_string(clockPort_) + "\r\n"};
         }
         try {
-            return setup(plist::decode(r.body), control, peer, live);
+            auto response = setup(plist::decode(r.body), control, peer, live);
+            if (response.code == 200 && eventKeys.active())
+                eventKeys_ = eventKeys;
+            return response;
         } catch (const plist::Invalid &) {
             return {400};
         }
@@ -211,10 +221,10 @@ void Transport::watch(fd_set &reads, Socket &top) const {
             top = std::max(top, fd);
         }
 }
-void Transport::poll(const LiveBackend &live) {
+void Transport::poll(const LiveBackend &live, const Crypto &crypto) {
     if (owner_ == invalid)
         return;
-    if (!tracks_.poll(sender_, live)) {
+    if (!tracks_.poll(sender_, live, crypto)) {
         reset(live);
         return;
     }
@@ -222,9 +232,13 @@ void Transport::poll(const LiveBackend &live) {
     Length length = sizeof(peer);
     Fd incoming(accept(eventListener_.s, reinterpret_cast<sockaddr *>(&peer), &length));
     if (selectable(incoming.s) && peer.sin_addr.s_addr == sender_.sin_addr.s_addr && event_.s == invalid &&
-        nonblock(incoming.s))
+        !secureEventUsed_ && nonblock(incoming.s)) {
         event_ = std::move(incoming);
-    remote_.poll(event_, live, music_.revision(), music_.duration());
+        remote_.cipher = RecordCipher{};
+        remote_.cipher.keys = eventKeys_;
+        secureEventUsed_ = eventKeys_.active();
+    }
+    remote_.poll(event_, live, music_.revision(), music_.duration(), crypto);
     if (tracks_.audio() && tracks_.recording)
         music_.publish(live, event_.s != invalid && !tracks_.mirror());
     if (Time::now() >= nextTiming_) {
