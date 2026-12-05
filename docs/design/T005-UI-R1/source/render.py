@@ -13,7 +13,7 @@ CASES = {
  'end':('tv',{'page':'end'}),'video-more':('tv',{'page':'video'}),
  'video-pause':('tv',{'page':'video'}),'video-play':('tv',{'page':'video','phase':'paused'}),
  'video-seek':('tv',{'page':'video'}),'music-paused':('tv',{'page':'music'}),
- 'guide-mac':('tv',{'page':'guide','source':'mac','step':2}),
+ 'guide-mac':('tv',{'page':'guide','step':2}),
  'guide-dlna':('tv',{'page':'guide','cat':'apps','step':2}),
  'guide-faq':('tv',{'page':'guide','cat':'faq'}),
  'music-en':('tv',{'page':'music','lang':'en','cover':'yes'}),

@@ -9,6 +9,7 @@ const paths = {
  settings:'<path d="M4 7h5m5 0h6M4 17h9m5 0h2"/><circle cx="11.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
  guide:'<path d="M3.8 5.6c3.2-1 5.5-.6 8.2 1.2 2.5-1.8 5.1-2.2 8.2-1.2v13c-3-1-5.8-.5-8.2 1.1-2.7-1.6-5.1-2.1-8.2-1.1zM12 7v12"/>',
  tv:'<rect x="2.5" y="4.5" width="19" height="13.5" rx="2.6"/><path d="M8 20.5h8"/>',
+ mirror:'<path d="M16.5 6.5V4.7A1.7 1.7 0 0 0 14.8 3H4.2a1.7 1.7 0 0 0-1.7 1.7v8.6c0 .9.7 1.7 1.7 1.7H6"/><rect x="7.5" y="8" width="14" height="11.5" rx="1.8"/>',
  phone:'<rect x="6" y="2" width="12" height="20" rx="3.2"/><path d="M10 18.8h4"/>',
  laptop:'<rect x="4" y="4.5" width="16" height="12" rx="2"/><path d="M3 17.5h18l1 2H2z"/>',
  cast:'<path d="M3 9V6.5C3 5 4 4 5.5 4h13C20 4 21 5 21 6.5v10c0 1.5-1 2.5-2.5 2.5H13M3.5 12.5a7 7 0 0 1 7 7m-7-3.2a3.8 3.8 0 0 1 3.8 3.8"/><circle cx="3.5" cy="19.7" r="1" fill="currentColor" stroke="none"/>',
@@ -29,15 +30,21 @@ function homeDevices(){return `<figure class="devices" role="img" aria-label="${
  <div class="transmit" aria-hidden="true"><svg viewBox="0 0 76 38" fill="none"><path d="M3 31c22 0 24-22 57-22" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 5"/><path d="m57 4 7 5-7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
  </figure>`;}
 function guideFigure(kind,tab){
- const phone=tab!=='mac', target=safeText(demoName), local=tab==='mac'?t('此 Mac','This Mac'):tab==='ios'?'iPhone':terms.local;
- const label=tab==='media'?t('投屏','Cast'):'AirPlay';
+ const apple=tab==='apple', target=safeText(demoName);
  let fig='';
  if(kind==='network'){
-   fig=`<div class="network-map"><div class="net-line"></div><span>${icon(phone?'phone':'laptop')}</span><span class="router">${icon('wifi')}</span><span>${icon('tv')}</span></div><div class="network-legend">${t('同一局域网','Same local network')}</div>`;
- }else if(kind==='output'){
-   fig=`<div class="diagram-player ${phone?'mini-player':'mac-player'}"><div class="diagram-image"></div><div class="tiny-controls">${icon('play')}<i></i><strong>${label}</strong></div></div>`;
+   fig=`<div class="network-map"><div class="net-line"></div><span>${icon(apple?'laptop':'phone')}</span><span class="router">${icon('wifi')}</span><span>${icon('tv')}</span></div><div class="network-legend">${t('同一局域网','Same local network')}</div>`;
  }else{
-   fig=`<div class="picker"><div class="picker-title">${t('播放设备','Playback devices')}</div><div class="pickrow ${kind==='end'?'chosen':''}">${icon(phone?'phone':'laptop')}<span>${local}</span>${kind==='end'?icon('check'):''}</div><div class="pickrow ${kind==='pick'?'chosen':''}">${icon('tv')}<span>${target}</span>${kind==='pick'?icon('check'):''}</div></div>`;
+   const mirror=t('屏幕镜像','Screen Mirroring'),cast=t('投屏','Cast');
+   const row=(glyph,label,chosen)=>`<div class="pickrow${chosen?' chosen':''}">${icon(glyph)}<span>${label}</span></div>`;
+   const caption=apple?mirror:t('播放设备','Playback devices');
+   let rows=kind==='output'&&apple
+      ?row('mirror',mirror,true)+row('music',t('声音','Sound'),false)
+      :`<div class="picker-title">${caption}</div>`+(kind==='output'?row('cast',cast,true):row('tv',target,kind==='pick'));
+   if(kind==='end'||(!apple&&kind==='pick'))
+      rows+=row(apple?'mirror':'phone',apple?t('停止镜像','Stop Mirroring'):terms.local,kind==='end');
+   fig=`<div class="guide-output"><div class="guide-menubar"><span>${apple?t('Mac 菜单栏','Mac menu bar'):t('播放器','Media player')}</span>
+     <strong>${icon(apple?'settings':'cast')}${apple?t('控制中心','Control Center'):cast}</strong></div><div class="picker">${rows}</div></div>`;
  }
  return `<figure class="diagram d-${kind}" aria-label="${terms.illustration}"><div class="diagram-inner">${fig}</div><figcaption>${terms.illustration}</figcaption></figure>`;
 }

@@ -200,34 +200,25 @@ internal fun ReceiverHome(
                             horizontalArrangement = Arrangement.spacedBy(13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (height < 380.dp) {
+                            val compact = height < 380.dp
+                            Column(
+                                Modifier.weight(if (wideType) 1.26f else .87f)
+                                    .padding(vertical = if (compact) 2.dp else 8.dp)
+                            ) {
                                 Column(
-                                    Modifier.weight(if (wideType) 1.26f else .87f)
-                                        .padding(vertical = 2.dp)
-                                ) {
-                                    Column(
-                                        Modifier.weight(1f, fill = false)
-                                            .verticalScroll(rememberScrollState())
-                                    ) {
-                                        HomeIdentity(name, status, network, 27, compact = true)
-                                    }
-                                    actions(Modifier.padding(4.dp))
-                                }
-                            } else {
-                                Column(
-                                    Modifier.weight(.87f)
+                                    Modifier.weight(1f, fill = false)
                                         .verticalScroll(rememberScrollState())
-                                        .padding(vertical = 8.dp)
                                 ) {
                                     HomeIdentity(
                                         name,
                                         status,
                                         network,
-                                        if (width >= 730.dp) 55 else 36,
+                                        if (compact) 27 else if (width >= 730.dp) 55 else 36,
+                                        compact = compact,
                                     )
-                                    Spacer(Modifier.height(19.dp))
-                                    actions(Modifier.padding(4.dp))
                                 }
+                                if (!compact) Spacer(Modifier.height(19.dp))
+                                actions(Modifier.padding(4.dp))
                             }
                             ReceiverArtwork(
                                 Modifier.weight(if (wideType) .74f else 1.13f).fillMaxHeight()

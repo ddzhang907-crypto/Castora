@@ -12,12 +12,25 @@
 namespace castora::airplay {
 using Bytes = std::vector<uint8_t>;
 using Time = std::chrono::steady_clock;
+struct DiscoveryProfile {
+    uint32_t features;
+    const char *model, *source_version;
+    bool has_raop() const { return (features & (1u << 30)) != 0; }
+};
+inline constexpr DiscoveryProfile video_profile{0x11, "Castora1,1", "1.0"};
+// Legacy sender discovery contract for interoperability testing until the mirror transport is ready.
+inline constexpr DiscoveryProfile mirror_discovery_profile{0x527FFFF7, "AppleTV3,2", "220.68"};
+enum class Service { AirPlay, Raop };
 struct Identity {
-    std::string name, host, device_id;
+    std::string name, raop_name, host, device_id, pairing_id, public_key;
     std::array<uint8_t, 4> address;
     uint16_t port;
+    DiscoveryProfile profile;
+    Identity numbered(unsigned number) const;
 };
-Identity identity(std::string name, const std::string &uuid, const std::string &ip, int port);
+Identity identity(std::string name, const std::string &uuid, const std::string &ip, int port,
+                  const std::string &public_key);
+Bytes discovery_txt(const Identity &, Service);
 std::string info_plist(const Identity &);
 enum class DnsRoute { Ignore, Unicast, Multicast, Conflict };
 struct DnsReply {
@@ -25,7 +38,7 @@ struct DnsReply {
     Bytes packet;
 };
 DnsReply answer(const Bytes &, const Identity &, bool legacy);
-Bytes announcement(const Identity &, uint32_t ttl);
+Bytes announcement(const Identity &, bool goodbye = false);
 Bytes probe(const Identity &);
 struct Request {
     std::string method, path, version, body;
@@ -62,7 +75,8 @@ class Control {
 };
 class Server {
   public:
-    Server(const std::string &ip, int prefix, std::string name, const std::string &uuid);
+    Server(const std::string &ip, int prefix, std::string name, const std::string &uuid,
+           const std::string &public_key);
     ~Server();
     int port() const;
     bool ready() const;

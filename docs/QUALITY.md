@@ -26,6 +26,10 @@ GitHub Actions 调用同一脚本，不重复维护验证命令。仅 PR、main 
 
 ## 3. UI/设备验证
 
+优先在负责人连接的实体手机上验证功能和 UI，记录实际机型、网络与画面。首页检查横屏 16:9、功能入口和返回，其他页面按场景切换横竖屏。TV 遥控器、其他 Android 版本等手机无法覆盖的条件再用对应设备或模拟器补测。AirPlay 的 Apple 原生发送入口需在 iPhone、iPad 或 Mac 上单独验收。
+
+在同一局域网的电脑运行 `python native/tests/airplay_wire.py --discover <电脑IPv4> <手机IPv4>` 可单独核对 debug 包的双服务枚举、解析、TXT 与信息端点。这个检查不会启动播放。
+
 手机作为热点接收端时，电脑连入该热点，在已开启两种接收的真机上保持 Castora 前台。使用安装了 `async-upnp-client` 的测试环境运行 `python scripts/test-hotspot.py --local <电脑的热点网段地址> --receiver <手机热点网关> --media <测试素材目录>`。电脑发起 SSDP 和 mDNS 组播，向手机投送目录中的 MP4 和 HLS 素材并验证暂停、定位、继续及结束。可加 `--screenshot-serial <设备序列号>` 保存真机截图。
 
 AirPlay 视频链接使用相同的媒体目录。为模拟器 ABI 编译 `native/tests/android_airplay_peer.cpp`，运行 `python scripts/test-airplay.py --serial emulator-5554 --peer build/harness/airplay-peer --media build/harness/fixtures --output build/harness/airplay`。目录中有 `clip.m3u8` 和 `partNNN.ts` 时，同时检查带扩展名与无扩展名的 HLS 地址及实际分片读取。可在独立 Python 环境安装 pyatv 并追加 `--pyatv`，验证独立发送软件。传入 DLNA 测试程序 `--media-peer build/harness/android-peer --coexist` 可验证两个协议的占用隔离。专用 Wi-Fi 模拟器可加 `--cycle-wifi` 验证断网恢复，旧版虚拟 Wi-Fi 与宿主映射位于不同子网时可用 `--fixture-alias` 临时配置媒体地址。首次安装的 API 37 及以上专用模拟器可加 `--check-permission`，验证系统局域网权限拒绝和允许后的接收状态。Apple 原生发送端实测单独记录。

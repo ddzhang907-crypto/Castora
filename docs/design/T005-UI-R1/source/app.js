@@ -6,7 +6,7 @@ const ui={page:['video','music','photo','end'].includes(rawPage)?'play':['settin
  remote:tv,modal:'',restore:'',homeFocus:'guide',net:['offline','hotspot','ethernet'].includes(preset)?preset:'wifi',
  enabled:!['off','denied'].includes(preset),grant:preset!=='denied',service:['starting','partial','fail'].includes(preset)?preset:'ready',
  session:preset==='busy'||['video','music','photo','end'].includes(rawPage),
- category:['apps','faq'].includes(query.get('cat'))?query.get('cat'):'apple',source:query.get('source')==='mac'?'mac':'ios',
+ category:['apps','faq'].includes(query.get('cat'))?query.get('cat'):'apple',
  step:Math.min(3,Math.max(0,(Number(query.get('step')||1)||1)-1)),issue:0,networkFail:preset==='nohandler'};
 let startTimer=0,noticeTimer=0,awaitingNetwork=false;
 document.documentElement.lang=en?'en':'zh-CN';
@@ -16,7 +16,7 @@ function layout(){
  const scale=tv&&land?w/960:1, cw=w/scale,ch=h/scale;
  Object.assign(by('stage').style,{width:w+'px',height:h+'px'});
  Object.assign(canvas.style,{width:cw+'px',height:ch+'px',transform:'scale('+scale+')'});
- canvas.dataset.axis=land?'wide':'tall';canvas.dataset.device=tv?'tv':'touch';canvas.dataset.tight=String(cw<730||ch<400);canvas.dataset.small=String(cw<520);
+ canvas.dataset.axis=land?'wide':'tall';canvas.dataset.device=tv?'tv':'touch';canvas.dataset.tight=String(cw<730||ch<400);canvas.dataset.small=String(cw<520);canvas.dataset.compactActions=String(cw<780||ch<380);
  canvas.classList.toggle('big',query.get('size')==='large');
 }
 function setRemote(value){ui.remote=value;canvas.classList.toggle('remote',value)}
@@ -52,10 +52,9 @@ function guide(){
  const cats=['apple','apps','faq'].map(k=>btn('cat-'+k,terms[k],'', '',pressed(ui.category===k))).join('');
  const guideHeader=`<div class="guide-head"><h1>${terms.guide}</h1><nav class="guide-tabs" aria-label="${t('按设备和场景选择','Devices and scenarios')}">${cats}</nav></div>`;
  if(ui.category==='faq')return header()+`<section class="guide-page">${guideHeader}<div class="faq-panel"><div class="faq-list">${faq.map(([q],i)=>btn('issue-'+i,q+icon('right'),i===ui.issue?'active':'','',pressed(ui.issue===i))).join('')}</div><div class="faq-answer">${icon('help')}<h2>${faq[ui.issue][0]}</h2><p>${faq[ui.issue][1]}</p></div></div></section>`;
- const source=ui.category==='apps'?'media':ui.source,[title,desc,fig]=steps[source][ui.step];
- const pickCopy=fig==='pick'?safeText(t('在输出列表中找到「'+demoName+'」，选中后开始播放。','Choose “'+demoName+'” in the output list to start playback.')):'';
- const body=pickCopy||desc;
- const sources=source==='media'?'':`<nav class="source-tabs" aria-label="${terms.apple}">${['ios','mac'].map(k=>btn('src-'+k,terms[k],'','',pressed(ui.source===k))).join('')}</nav>`;
+ const source=ui.category==='apps'?'media':'apple',[title,desc,fig]=steps[source][ui.step];
+ const body=safeText(desc.replace('%1$s',()=>demoName));
+ const sources=source==='apple'?`<span class="device-family">${terms.appleDevices}</span>`:'';
  const dots=Array.from({length:4},(_,i)=>'<i class="'+(i===ui.step?'current':i<ui.step?'past':'')+'"></i>').join('');
  return header()+`<section class="guide-page">${guideHeader}<div class="guide-main"><div class="step-copy">
  <div class="step-eyebrow">${sources}<span class="step-no">${t('步骤','Step')} ${ui.step+1} / 4</span></div><h2>${title}</h2><p>${body}</p>
@@ -132,11 +131,10 @@ function activate(a){
  case 'guide':ui.homeFocus='guide';ui.step=0;nav('guide','cat-'+ui.category);break;
  case 'back':goHome();break;
  case 'toggle':toggleSetting();break;
- case 'next':if(ui.step===3)goHome('guide');else{ui.step++;paint('next');announce(steps[ui.category==='apps'?'media':ui.source][ui.step][0])}break;
+ case 'next':if(ui.step===3)goHome('guide');else{ui.step++;paint('next');announce(steps[ui.category==='apps'?'media':'apple'][ui.step][0])}break;
  case 'prev':if(ui.step>0){ui.step--;paint(ui.step?'prev':'next')}break;
  default:
   if(a.startsWith('cat-')){ui.category=a.slice(4);ui.step=0;paint(a)}
-  else if(a.startsWith('src-')){ui.source=a.slice(4);ui.step=0;paint(a)}
   else if(a.startsWith('issue-')){ui.issue=Number(a.slice(6));paint(a);announce(faq[ui.issue][1])}
  }
 }

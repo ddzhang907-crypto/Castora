@@ -79,16 +79,17 @@ std::string encode(const Reply &r, const Request &req, bool close) {
 struct Server::Impl {
     NetworkRuntime runtime;
     Fd tcp, udp;
-    Identity id;
+    Identity initial, id;
     std::unique_ptr<Control> control;
     std::vector<Client> clients;
     uint32_t network = 0, mask = 0;
     int port = 0, probes = 0, renames = 0;
     bool active = false, second = false;
     Time::time_point next{}, responseDue{}, mediaTick{}, defended{};
-    Bytes pending;
+    std::vector<Bytes> pending;
     std::mt19937 rng{std::random_device{}()};
-    Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid) {
+    Impl(const std::string &ip, int prefix, std::string display, const std::string &uuid,
+         const std::string &public_key) {
         require(prefix >= 1 && prefix <= 32, "Invalid interface prefix");
         auto addr = address(ip, 0);
         mask = 0xffffffffu << (32 - prefix);
@@ -117,13 +118,13 @@ struct Server::Impl {
                 "Cannot join mDNS");
         int hops = 255;
         option(udp.s, IPPROTO_IP, IP_MULTICAST_TTL, hops);
-        id = identity(display, uuid, ip, port);
+        initial = id = identity(display, uuid, ip, port, public_key);
         control = std::make_unique<Control>(id);
         next = Time::now() + std::chrono::milliseconds(rng() % 251);
     }
     ~Impl() {
         if (active)
-            sendTo(address(group, 5353), announcement(id, 0));
+            sendTo(address(group, 5353), announcement(id, true));
     }
     bool local(const sockaddr_in &a) const { return (ntohl(a.sin_addr.s_addr) & mask) == network; }
     void sendTo(const sockaddr_in &dest, const Bytes &pkt) {
@@ -148,17 +149,15 @@ struct Server::Impl {
                 if (ntohs(peer.sin_port) != 5353)
                     continue;
                 if (active && (!(buf[2] & 0x80) || now - defended > 10s)) {
-                    sendTo(multicast, announcement(id, 120));
+                    sendTo(multicast, announcement(id));
                     if (buf[2] & 0x80) defended = now;
                     continue;
                 }
                 if (active)
-                    sendTo(multicast, announcement(id, 0));
+                    sendTo(multicast, announcement(id, true));
                 if (++renames > 12)
                     throw std::runtime_error("mDNS name conflicts");
-                const auto suffix = id.device_id.substr(15, 2) + std::to_string(renames);
-                id.name = "Castora " + id.host.substr(8, 6) + "-" + suffix;
-                id.host = "castora-" + id.host.substr(8, 6) + "-" + suffix;
+                id = initial.numbered(renames + 1);
                 control->renamed(id);
                 active = false;
                 second = false;
@@ -171,13 +170,16 @@ struct Server::Impl {
                 continue;
             if (reply.route == DnsRoute::Unicast)
                 sendTo(peer, reply.packet);
-            if (reply.route == DnsRoute::Multicast && pending.empty()) {
-                pending = std::move(reply.packet);
-                responseDue = now + std::chrono::milliseconds(20 + rng() % 81);
+            if (reply.route == DnsRoute::Multicast && pending.size() < 16 &&
+                std::find(pending.begin(), pending.end(), reply.packet) == pending.end()) {
+                if (pending.empty())
+                    responseDue = now + std::chrono::milliseconds(20 + rng() % 81);
+                pending.push_back(std::move(reply.packet));
             }
         }
         if (!pending.empty() && now >= responseDue) {
-            sendTo(multicast, pending);
+            for (const auto &response : pending)
+                sendTo(multicast, response);
             pending.clear();
         }
         if (now < next)
@@ -187,7 +189,7 @@ struct Server::Impl {
             ++probes;
             next = now + 250ms;
         } else {
-            sendTo(multicast, announcement(id, 120));
+            sendTo(multicast, announcement(id));
             active = true;
             next = now + (second ? 55s : 1s);
             second = true;
@@ -339,8 +341,9 @@ struct Server::Impl {
         }
     }
 };
-Server::Server(const std::string &ip, int prefix, std::string name, const std::string &uuid)
-    : impl_(std::make_unique<Impl>(ip, prefix, std::move(name), uuid)) {}
+Server::Server(const std::string &ip, int prefix, std::string name, const std::string &uuid,
+               const std::string &public_key)
+    : impl_(std::make_unique<Impl>(ip, prefix, std::move(name), uuid, public_key)) {}
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }

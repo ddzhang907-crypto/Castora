@@ -148,19 +148,22 @@ private fun PillFace(
     val background by
         animateColorAsState(if (pressed) fill.copy(alpha = .72f) else fill, label = "press")
     val shape = CircleShape
+    val faceHeight = if (!small) 48.dp else if (tv) 39.dp else 34.dp
+    val touchInset = if (tv) 0.dp else (48.dp - faceHeight) / 2
     val decoration =
-        Modifier.alpha(if (enabled) 1f else .43f)
+        Modifier.padding(horizontal = if (iconOnly) touchInset else 0.dp, vertical = touchInset)
+            .alpha(if (enabled) 1f else .43f)
             .focusRing(ring, if (tone == PillTone.Video) Color.White else Castora.focus)
             .clip(shape)
     val face: @Composable () -> Unit = {
         Row(
-            Modifier.heightIn(min = if (tv && small) 39.dp else 48.dp)
-                .then(if (iconOnly) Modifier.width(48.dp) else Modifier)
+            Modifier.heightIn(min = faceHeight)
+                .then(if (iconOnly) Modifier.width(faceHeight) else Modifier)
                 .padding(
                     horizontal = if (iconOnly) 0.dp else if (small) 12.dp else 18.dp,
                     vertical = 4.dp,
                 ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(if (small) 5.dp else 8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             icon?.let { Glyph(it, if (small) 16.dp else 19.dp, ink) }
@@ -171,7 +174,7 @@ private fun PillFace(
                     color = ink,
                     textAlign = TextAlign.Center,
                 )
-            tail?.let { Glyph(it, 17.dp, ink) }
+            tail?.let { Glyph(it, if (small) 14.dp else 17.dp, ink) }
         }
     }
     if (tv) {

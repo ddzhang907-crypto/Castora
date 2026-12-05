@@ -92,7 +92,9 @@ T005 的 `native/` 可用 CMake 在 Linux、Windows 和 Android 构建。DLNA �
 
 一个 DLNA renderer 提供一个 AVTransport 实例 0。首次设置有效媒体后申请业务会话，重复 URI 保留进度，同一控制端换片替换会话；占用期间拒绝其他来源改写。来源地址用于同一局域网上的基本隔离。远端 Stop 释放媒体并短时保留 URI 供重播，本机结束清除所有权。Android 媒体层使用 Media3 和绑定网络的 OkHttp，按实际播放器回调反馈时钟，图片独立限量解码。Surface 重建只重绑输出。接收由用户在前台显式启用，网络或权限变化触发收尾及重绑定。Linux、鸿蒙适配须接入各自的网络选择和媒体后端。
 
-T006 的 `:protocol-airplay` 使用独立编写的 C++ DNS-SD、mDNS 和 HTTP/RTSP 连接处理。广播的 `_airplay._tcp` 和握手信息仅声明视频 URL 与 HLS。设置中独立启用，既有 DLNA 设置不会开启此服务。公开的视频链接流程支持二进制 plist 和文本选片、PTTH 状态事件、播放速率和进度控制。两个适配器从已选网络接收配置，通过 `UrlSessions` 竞争同一实际播放名额，读取各自会话的时钟。编译、设备发现和 URL 播放均使用 Castora 源码。系统镜像与独立音频流仍需确认适用的认证接口和商用分发条件，并用 Apple 发送设备实测。[DNS-SD](https://www.rfc-editor.org/rfc/rfc6763) · [公开互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html) · [Apple MFi 涵盖的技术](https://mfi.apple.com/en/how-it-works)
+AirPlay 的 DNS-SD、mDNS、HTTP/RTSP 监听和设备信息由 C++ 提供。首页的投屏开关控制接收。发布构建通过 `_airplay._tcp` 声明视频 URL 与 HLS。内部 debug 构建按 XCast 已验证的无 PIN、H.264 配置同时公告 `_airplay._tcp` 和 `_raop._tcp`，使用同一个真实 IPv4 监听端口。两份 TXT 与 `/info`、`/server-info` 共用发现配置，包含本机身份、配对标识和公钥。Android 端仅向 C++ 提供公钥，debug 使用 Tink 生成每次安装独有的 Ed25519 密钥，并通过 Android Keystore 加密保存。[DNS-SD](https://www.rfc-editor.org/rfc/rfc6763) · [Tink 1.24.0](https://github.com/tink-crypto/tink-java/releases/tag/v1.24.0)
+
+视频链接接收支持二进制 plist 和文本选片、PTTH 状态事件、播放速率和进度控制。两个适配器通过 `UrlSessions` 竞争同一播放名额。镜像发现用于 Apple 发送端联调，配对、实时画面和独立音频传输仍待实现及真机验收。未实现的协商返回明确错误，不创建产品会话。转为发布能力前需确认相应的商用分发条件。[视频推送互操作资料](https://openairplay.github.io/airplay-spec/video/http_requests.html)
 
 协议适配器负责发现/广播、连接协商、协议状态、媒体输入及协议控制反馈；core 只理解通用会话意图与必要能力，不解析 SSDP、SOAP、RTSP 等报文。保留协议专有语义及能力差异；状态与错误映射应可追溯，不虚构统一能力。
 

@@ -2,22 +2,40 @@
 
 from http.client import HTTPConnection
 import plistlib
+import re
 import socket
 import struct
 import subprocess
 import sys
+import time
 import uuid
 from contextlib import closing
 
 SERVICE = "_airplay._tcp.local"
+RAOP = "_raop._tcp.local"
+ENUMERATION = "_services._dns-sd._udp.local"
+MIRROR_FEATURES = 0x527FFFF7
 
 
 def name(text):
-    return b"".join(bytes([len(x)]) + x for x in (s.encode() for s in text.split("."))) + b"\0"
+    labels = text.split(".") if isinstance(text, str) else text
+    return b"".join(bytes([len(x)]) + x for x in (s.encode() for s in labels)) + b"\0"
 
 
 def query(label, kind=12):
     return struct.pack("!6H", 0x7263, 0, 1, 0, 0, 0) + name(label) + struct.pack("!HH", kind, 1)
+
+
+def decode_txt(data):
+    fields = {}
+    while data:
+        size = data[0]
+        assert 0 < size < len(data)
+        key, value = data[1:1 + size].decode().split("=", 1)
+        assert key not in fields
+        fields[key] = value
+        data = data[1 + size:]
+    return fields
 
 
 def records(packet):
@@ -56,14 +74,7 @@ def records(packet):
         elif kind == 1:
             v = socket.inet_ntoa(packet[offset:end])
         elif kind == 16:
-            m = offset
-            v = {}
-            while m < end:
-                size = packet[m]
-                m += 1
-                k, value = packet[m : m + size].decode().split("=", 1)
-                v[k] = value
-                m += size
+            v = decode_txt(packet[offset:end])
         else:
             v = packet[offset:end]
         results.append((n, kind, v))
@@ -72,20 +83,93 @@ def records(packet):
     return results
 
 
-def verify(port):
-    ip = "127.0.0.1"
+def verify_discovery(local, ip, mirror, expected_port=None):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-        udp.bind((ip, 0))
-        udp.settimeout(3)
-        udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
-        udp.sendto(query(SERVICE), ("224.0.0.251", 5353))
-        members = records(udp.recv(9000))
-        instance = next(n for n, t, v in members if t == 33 and v[0] == port)
-        assert (SERVICE, 12, instance) in members
-        txt = next(v for n, t, v in members if t == 16 and n == instance)
+        udp.bind((local, 0))
+        udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local))
+        udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+
+        def lookup(label, kind, match):
+            for _ in range(3):
+                packet = query(label, kind)
+                udp.sendto(packet, ("224.0.0.251", 5353))
+                end = time.monotonic() + 1
+                while time.monotonic() < end:
+                    udp.settimeout(max(0.001, end - time.monotonic()))
+                    try:
+                        payload, source = udp.recvfrom(9000)
+                    except socket.timeout:
+                        break
+                    if source != (ip, 5353) or payload[:4] != packet[:2] + b"\x84\x00":
+                        continue
+                    result = records(payload)
+                    if match(result):
+                        return result
+            raise AssertionError(f"No matching {kind} reply for {label}")
+
+        expected = {SERVICE, RAOP} if mirror else {SERVICE}
+        lookup(ENUMERATION, 12, lambda rr: {v for n, t, v in rr if (n, t) == (ENUMERATION, 12)} == expected)
+        services = {}
+        for label in sorted(expected):
+            rr = lookup(label, 12, lambda rr: any(n == label and t == 12 for n, t, _ in rr)
+                        and any(t == 33 and v[1].startswith("castora-") for _, t, v in rr))
+            instance = next(v for n, t, v in rr if (n, t) == (label, 12))
+            endpoint = next(v for n, t, v in rr if (n, t) == (instance, 33))
+            assert (endpoint[1], 1, ip) in rr
+            txt = next(v for n, t, v in rr if (n, t) == (instance, 16))
+            display = instance.removesuffix("." + label)
+            labels = (display, *label.split("."))
+            lookup(labels, 16, lambda rr: (instance, 16, txt) in rr)
+            lookup(labels, 33, lambda rr: (instance, 33, endpoint) in rr and (endpoint[1], 1, ip) in rr)
+            services[label] = (display, endpoint, txt)
+        display, (port, host), txt = services[SERVICE]
+        assert expected_port is None or port == expected_port
+        lookup(host, 1, lambda rr: (host, 1, ip) in rr)
+        if expected_port is not None:  # Malformed-name regression against our host fixture only.
+            udp.sendto(struct.pack("!6H", 1, 0, 1, 0, 0, 0) + b"\xc0\x0c\0\x0c\0\x01", ("224.0.0.251", 5353))
+
+    def info(path):
+        with closing(HTTPConnection(ip, port, timeout=4)) as c:
+            c.request("GET", path)
+            r = c.getresponse()
+            assert r.status == 200
+            return plistlib.loads(r.read())
+
+    details, props = info("/info?txtAirPlay&txtRAOP"), info("/server-info")
+    assert details["name"] == display and details["manufacturer"] == "Castora"
+    assert details["deviceID"] == props["deviceid"] == txt["deviceid"]
+    assert details["features"] == props["features"] == int(txt["features"], 16)
+    assert props["model"] == txt["model"] == details["model"]
+    assert props["srcvers"] == txt["srcvers"] == details["sourceVersion"]
+    if mirror:
+        audio_name, endpoint, audio = services[RAOP]
+        assert endpoint == (port, host) and audio_name.startswith(txt["deviceid"].replace(":", "") + "@")
+        expected_names = {display.encode()[:50].decode(errors="ignore")}
+        suffix = re.search(r" \(\d+\)$", display)
+        if suffix:
+            ending = suffix.group()
+            base = display[:suffix.start()].encode()[:50 - len(ending)].decode(errors="ignore")
+            expected_names.add(base + ending)
+        assert audio_name.split("@", 1)[1] in expected_names
+        assert int(txt["features"], 16) == MIRROR_FEATURES
+        assert txt == {"deviceid": props["deviceid"], "features": "0x527FFFF7", "srcvers": "220.68",
+                       "model": "AppleTV3,2", "flags": "0x4", "vv": "2", "pw": "false",
+                       "pi": str(uuid.UUID(details["pi"])), "pk": details["pk"].hex()}
+        assert len(details["pk"]) == 32 and details["vv"] == 2 and details["statusFlags"] == 4
+        assert audio == {"ft": txt["features"], "pk": txt["pk"], "ch": "2", "cn": "1,2,3", "et": "0,3,5",
+                         "da": "true", "vv": "2", "am": txt["model"], "pw": "false", "sr": "44100", "ss": "16",
+                         "tp": "UDP", "txtvers": "1", "sf": "0x4", "vs": txt["srcvers"], "vn": "65537", "md": "0,1,2"}
+        assert decode_txt(details["txtAirPlay"]) == txt and decode_txt(details["txtRAOP"]) == audio
+    else:
         assert txt["features"] == "0x11" and txt["model"] == "Castora1,1" and "pk" not in txt
-        assert any(t == 1 and v == ip for _, t, v in members)
-        udp.sendto(struct.pack("!6H", 1, 0, 1, 0, 0, 0) + b"\xc0\x0c\0\x0c\0\x01", ("224.0.0.251", 5353))
+        assert "txtRAOP" not in details
+    print(f"PASS {'AirPlay + RAOP' if mirror else 'video-only'} browse, resolve, TXT and live info identity")
+    return port, txt
+
+
+def verify(port, mirror):
+    ip = "127.0.0.1"
+    _, txt = verify_discovery(ip, ip, mirror, port)
     sid = str(uuid.uuid4())
 
     def http(method, path, body=b"", headers=None, expected=200, session=sid):
@@ -97,7 +181,7 @@ def verify(port):
             return data
 
     props = plistlib.loads(http("GET", "/server-info"))
-    assert props["features"] == 17 and props["deviceid"] == txt["deviceid"]
+    assert props["features"] == int(txt["features"], 16) and props["deviceid"] == txt["deviceid"]
     with socket.create_connection((ip, port), timeout=4) as conn, conn.makefile("rb") as stream:
         conn.sendall(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\nGET /info RTSP/1.0\r\nCSeq: 2\r\n\r\n")
         for seq in (1, 2):
@@ -109,11 +193,13 @@ def verify(port):
                 assert payload.startswith(b"bplist00")
                 peer = plistlib.loads(payload)
                 assert (
-                    peer["features"] == 17
+                    peer["features"] == props["features"]
                     and peer["deviceID"] == txt["deviceid"]
                     and peer["name"] == "Castora Wire Test"
                 )
     http("POST", "/fp-setup", expected=501)
+    http("POST", "/pair-verify", expected=501)
+    http("SETUP", "/stream", expected=501)
     with socket.create_connection((ip, port), timeout=4) as reverse, reverse.makefile("rb") as stream:
         reverse.sendall(
             f"POST /reverse HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: PTTH/1.0\r\nX-Apple-Session-ID: {sid}\r\nContent-Length: 0\r\n\r\n".encode()
@@ -157,9 +243,14 @@ def verify(port):
 
 
 if __name__ == "__main__":
-    with subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as host:
-        try:
-            verify(int(host.stdout.readline()))
-        finally:
-            host.stdin.close()
-            assert host.wait(timeout=6) == 0
+    if sys.argv[1] == "--discover":
+        verify_discovery(sys.argv[2], sys.argv[3], True)
+    else:
+        for mode in ("mirror", "video"):
+            with subprocess.Popen([sys.argv[1], "127.0.0.1", "8", mode], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True) as host:
+                try:
+                    verify(int(host.stdout.readline()), mode == "mirror")
+                finally:
+                    host.stdin.close()
+                    assert host.wait(timeout=6) == 0

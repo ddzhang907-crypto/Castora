@@ -167,7 +167,11 @@ def run(args, origin):
                 return None
             members = records(data[start:])
             host = "castora-" + identifier[:12] + ".local"
-            return next(((v[0], n) for n, t, v in members if t == 33 and v[1] == host), None)
+            for instance, kind, value in members:
+                if kind == 33 and value[1] == host:
+                    txt = next(v for n, t, v in members if n == instance and t == 16)
+                    return value[0], instance, txt
+            return None
 
         def connect():
             nonlocal bridge, forward
@@ -176,15 +180,15 @@ def run(args, origin):
                 forward = None
             kill(bridge, remote)
             shell("rm", "-f", remote + ".port")
-            port, instance = until(discover)
+            port, instance, txt = until(discover)
             bridge = background(remote, f"bridge {ip} {port}", remote + ".port")
             guest = until(
                 lambda: next((s for s in shell("cat", remote + ".port").splitlines() if s.isdigit()), None)
             )
             forward = int(adb("forward", "tcp:0", "tcp:" + guest))
-            return instance
+            return instance, txt
 
-        name = connect()
+        name, advertised = connect()
         media = f"http://{alias or '10.0.2.2'}:{origin.server_port}/"
         sid = str(uuid.uuid4())
 
@@ -202,7 +206,8 @@ def run(args, origin):
                 return data
 
         info = plistlib.loads(req("GET", "/server-info"))
-        assert info["features"] == 17 and info["model"] == "Castora1,1"
+        assert info["features"] == int(advertised["features"], 16) == 0x527FFFF7
+        assert info["model"] == advertised["model"] == "AppleTV3,2"
         details = plistlib.loads(req("GET", "/info"))
         assert details["deviceID"] == info["deviceid"] and details["features"] == info["features"]
         print(
@@ -298,7 +303,7 @@ def run(args, origin):
                 shell("svc", "wifi", "enable")
             until(lambda: find("Ready to receive", "等待投屏", "AirPlay video ready", "AirPlay 视频接收已就绪"), 55)
             ip = re.search(r"\bsrc ([0-9.]+)", shell("ip", "-4", "route", "get", "10.0.2.2"))[1]
-            assert connect() == name, "Receiver identity changed on Wi-Fi recovery"
+            assert connect() == (name, advertised), "Receiver identity changed on Wi-Fi recovery"
             fresh = status()
             assert fresh.get("readyToPlay") is False and "position" not in fresh
             before = len(origin.requests)
@@ -319,7 +324,7 @@ def run(args, origin):
                         info["deviceid"],
                         Protocol.AirPlay,
                         forward,
-                        {"features": "0x11", "model": "Castora1,1"},
+                        advertised,
                     )
                 )
                 player = await pyatv.connect(device, asyncio.get_running_loop())

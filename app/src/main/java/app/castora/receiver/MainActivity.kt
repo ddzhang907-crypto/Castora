@@ -2,22 +2,18 @@ package app.castora.receiver
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.*
 import androidx.lifecycle.createSavedStateHandle
@@ -26,7 +22,7 @@ import app.castora.core.*
 import app.castora.receiver.design.*
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : BaseActivity() {
     private val host
         get() = (application as CastoraApplication).receiving
 
@@ -93,17 +89,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         awaitingSettingsGrant = savedInstanceState?.getBoolean("awaiting_lan_grant") == true
-        val bar = getColor(R.color.passage_background)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(bar),
-            navigationBarStyle = SystemBarStyle.dark(bar),
-        )
-        if (
-            resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK ==
-                Configuration.UI_MODE_TYPE_TELEVISION
-        )
-            WindowCompat.getInsetsController(window, window.decorView)
-                .hide(WindowInsetsCompat.Type.systemBars())
         setContent {
             val home = viewModel {
                 HomeViewModel(
@@ -129,11 +114,19 @@ class MainActivity : ComponentActivity() {
             val tv =
                 LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK ==
                     Configuration.UI_MODE_TYPE_TELEVISION
+            val homeLandscape = !tv && isFullscreen && page == HomePage.Home && item == null
+            LaunchedEffect(homeLandscape, tv) {
+                if (tv) return@LaunchedEffect
+                val orientation =
+                    if (homeLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (requestedOrientation != orientation) requestedOrientation = orientation
+            }
             DisposableEffect(item?.id) {
                 window.decorView.keepScreenOn = item != null
                 onDispose { window.decorView.keepScreenOn = false }
             }
-            CastoraFrame(tv) {
+            CastoraFrame(tv, isFullscreen) {
                 val media = item
                 if (media != null)
                     key(media.id) {

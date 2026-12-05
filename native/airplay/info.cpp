@@ -37,14 +37,35 @@ std::string textObject(const std::string &text) {
         be(out, unit, 2);
     return out;
 }
+std::string number(uint32_t value) {
+    std::string out(1, '\x12');
+    be(out, value, 4);
+    return out;
+}
+std::string dataObject(const Bytes &value) {
+    std::string out;
+    marker(out, 0x40, value.size());
+    out.append(value.begin(), value.end());
+    return out;
+}
 } // namespace
 std::string info_plist(const Identity &id) {
-    // Only the receiver's own negotiated identity and supported operations go into this dictionary.
     std::vector<std::pair<std::string, std::string>> fields{
-        {"deviceID", textObject(id.device_id)},   {"name", textObject(id.name)},
-        {"features", std::string("\x10\x11", 2)}, {"manufacturer", textObject("Castora")},
-        {"model", textObject("Castora1,1")},      {"protocolVersion", textObject("1.0")},
-        {"sourceVersion", textObject("1.0")}};
+        {"deviceID", textObject(id.device_id)}, {"name", textObject(id.name)},
+        {"features", number(id.profile.features)}, {"manufacturer", textObject("Castora")},
+        {"model", textObject(id.profile.model)}, {"protocolVersion", textObject("1.0")},
+        {"sourceVersion", textObject(id.profile.source_version)}};
+    if (id.profile.has_raop()) {
+        fields.emplace_back("pi", textObject(id.pairing_id));
+        fields.emplace_back("statusFlags", number(4));
+        fields.emplace_back("vv", number(2));
+        fields.emplace_back("txtAirPlay", dataObject(discovery_txt(id, Service::AirPlay)));
+        fields.emplace_back("txtRAOP", dataObject(discovery_txt(id, Service::Raop)));
+        Bytes key;
+        for (size_t i = 0; i < id.public_key.size(); i += 2)
+            key.push_back(static_cast<uint8_t>(std::stoul(id.public_key.substr(i, 2), nullptr, 16)));
+        fields.emplace_back("pk", dataObject(key));
+    }
     std::string dictionary;
     marker(dictionary, 0xd0, fields.size());
     for (size_t i = 0; i < fields.size() * 2; i++)

@@ -52,10 +52,13 @@ private val palette =
     )
 
 @Composable
-internal fun CastoraFrame(tv: Boolean, content: @Composable () -> Unit) {
+internal fun CastoraFrame(tv: Boolean, fullscreen: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = palette) {
+        // Transient bars overlay the fullscreen canvas. Its bounds depend on the physical safe area.
+        val insets = if (fullscreen) WindowInsets.displayCutout.union(WindowInsets.waterfall)
+                     else WindowInsets.safeDrawing
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(Castora.matte).safeDrawingPadding(),
+            Modifier.fillMaxSize().background(Castora.matte).windowInsetsPadding(insets),
             contentAlignment = Alignment.Center,
         ) {
             val landscape = maxWidth > maxHeight

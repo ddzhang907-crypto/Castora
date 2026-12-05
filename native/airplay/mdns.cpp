@@ -1,15 +1,19 @@
-#include "../net/socket.hpp"
 #include "airplay.hpp"
 #include <algorithm>
-#include <cctype>
 #include <set>
-#include <stdexcept>
 
 namespace castora::airplay {
 namespace {
 using Name = std::vector<std::string>;
-const Name service{"_airplay", "_tcp", "local"}, enumeration{"_services", "_dns-sd", "_udp", "local"};
-using Record = std::pair<Name, uint16_t>;
+const Name airplay{"_airplay", "_tcp", "local"}, raop{"_raop", "_tcp", "local"};
+const Name enumeration{"_services", "_dns-sd", "_udp", "local"};
+struct Record {
+    Name owner;
+    uint16_t type;
+    Name target{};
+    Service service = Service::AirPlay;
+    uint32_t lifetime() const { return type == 12 || type == 16 ? 4500 : 120; }
+};
 uint16_t u16(const Bytes &b, size_t at) { return uint16_t(b.at(at)) << 8 | b.at(at + 1); }
 void put16(Bytes &b, unsigned v) {
     b.push_back(v >> 8);
@@ -19,15 +23,22 @@ void put32(Bytes &b, uint32_t v) {
     put16(b, v >> 16);
     put16(b, v);
 }
-void name(Bytes &b, const Name &labels) {
-    for (const auto &l : labels) {
+using NameOffsets = std::map<Name, uint16_t>;
+void name(Bytes &b, const Name &labels, NameOffsets *offsets = nullptr) {
+    for (auto at = labels.begin(); at != labels.end(); ++at) {
+        if (offsets && b.size() < 0x4000) {
+            auto [entry, inserted] = offsets->emplace(Name(at, labels.end()), static_cast<uint16_t>(b.size()));
+            if (!inserted) {
+                put16(b, 0xc000 | entry->second);
+                return;
+            }
+        }
+        const auto &l = *at;
         b.push_back(static_cast<uint8_t>(l.size()));
         b.insert(b.end(), l.begin(), l.end());
     }
     b.push_back(0);
 }
-Name instance(const Identity &d) { return {d.name, service[0], service[1], service[2]}; }
-Name host(const Identity &d) { return {d.host, "local"}; }
 std::string fold(std::string s) {
     for (auto &c : s)
         if (c >= 'A' && c <= 'Z')
@@ -67,127 +78,107 @@ bool readname(const Bytes &b, size_t &at, Name &out) {
     }
     return false;
 }
-Bytes record(const Identity &d, const Record &rec, uint32_t ttl, bool flush = true) {
-    Bytes data;
-    const auto &n = rec.first;
-    auto t = rec.second;
-    if (t == 12)
-        name(data, equal(n, enumeration) ? service : instance(d));
-    else if (t == 33) {
-        put16(data, 0);
-        put16(data, 0);
-        put16(data, d.port);
-        name(data, host(d));
-    } else if (t == 16) {
-        for (const std::string &value : std::vector<std::string>{
-                 "deviceid=" + d.device_id, "features=0x11", "model=Castora1,1", "srcvers=1.0", "pw=false"}) {
-            data.push_back(static_cast<uint8_t>(value.size()));
-            data.insert(data.end(), value.begin(), value.end());
-        }
-    } else if (t == 1)
-        data.insert(data.end(), d.address.begin(), d.address.end());
-    Bytes rr;
-    name(rr, n);
-    put16(rr, t);
-    put16(rr, t == 12 || !flush ? 1 : 0x8001);
-    put32(rr, ttl);
-    put16(rr, data.size());
-    rr.insert(rr.end(), data.begin(), data.end());
-    return rr;
+void record(Bytes &b, const Identity &d, const Record &rec, uint32_t ttl_limit, bool flush, NameOffsets *offsets) {
+    name(b, rec.owner, offsets);
+    put16(b, rec.type);
+    put16(b, rec.type == 12 || !flush ? 1 : 0x8001);
+    put32(b, std::min(ttl_limit, rec.lifetime()));
+    const auto length_at = b.size();
+    put16(b, 0);
+    switch (rec.type) {
+    case 12:
+        name(b, rec.target, offsets);
+        break;
+    case 33:
+        put16(b, 0);
+        put16(b, 0);
+        put16(b, d.port);
+        name(b, rec.target); // Also valid for legacy DNS clients that require an uncompressed SRV target.
+        break;
+    case 16: {
+        auto txt = discovery_txt(d, rec.service);
+        b.insert(b.end(), txt.begin(), txt.end());
+        break;
+    }
+    case 1:
+        b.insert(b.end(), d.address.begin(), d.address.end());
+        break;
+    }
+    const auto length = b.size() - length_at - 2;
+    b[length_at] = static_cast<uint8_t>(length >> 8);
+    b[length_at + 1] = static_cast<uint8_t>(length);
 }
-std::vector<Record> records(const Identity &d) {
-    return {{service, 12}, {instance(d), 33}, {instance(d), 16}, {host(d), 1}};
+std::vector<Record> records(const Identity &d, bool include_enumeration = false) {
+    const Name host{d.host, "local"};
+    std::vector<Record> all;
+    for (auto service : {Service::AirPlay, Service::Raop}) {
+        if (service == Service::Raop && !d.profile.has_raop())
+            continue;
+        const auto &type = service == Service::AirPlay ? airplay : raop;
+        auto instance = type;
+        instance.insert(instance.begin(), service == Service::AirPlay ? d.name : d.raop_name);
+        all.push_back({type, 12, instance});
+        all.push_back({instance, 33, host});
+        all.push_back({instance, 16, {}, service});
+        if (include_enumeration)
+            all.push_back({enumeration, 12, type});
+    }
+    all.push_back({host, 1});
+    return all;
 }
-Bytes packet(const Identity &d, const std::vector<Record> &rr, uint32_t ttl, unsigned id = 0,
-             const Bytes &questions = {}, unsigned count = 0) {
+Bytes packet(const Identity &d, const std::vector<Record> &rr, uint32_t ttl, size_t additional = 0,
+             unsigned id = 0, const Bytes &questions = {}, unsigned count = 0) {
     Bytes b;
     put16(b, id);
     put16(b, 0x8400);
     put16(b, count);
-    put16(b, rr.size());
+    put16(b, rr.size() - additional);
     put16(b, 0);
-    put16(b, 0);
+    put16(b, additional);
     b.insert(b.end(), questions.begin(), questions.end());
-    for (const auto &r : rr) {
-        auto bytes = record(d, r, ttl, count == 0);
-        b.insert(b.end(), bytes.begin(), bytes.end());
-    }
+    NameOffsets offsets;
+    for (const auto &r : rr)
+        record(b, d, r, ttl, count == 0, &offsets);
     return b;
 }
 } // namespace
-Identity identity(std::string display, const std::string &uuid, const std::string &ip, int port) {
-    std::string hex;
-    for (char c : uuid)
-        if (c != '-') {
-            if (!std::isxdigit(static_cast<unsigned char>(c)))
-                throw std::invalid_argument("Invalid identity");
-            hex += c;
-        }
-    if (hex.size() != 32 || port <= 0 || port > 65535)
-        throw std::invalid_argument("Invalid identity");
-    display.erase(
-        std::remove_if(display.begin(), display.end(), [](unsigned char c) { return c < 32 || c == 127; }),
-        display.end());
-    if (display.empty())
-        display = "Castora";
-    if (display.size() > 57) {
-        size_t n = 57;
-        while (n && (static_cast<unsigned char>(display[n]) & 0xc0) == 0x80)
-            --n;
-        display.resize(n);
-    }
-    std::string mac;
-    for (int i = 0; i < 6; i++) {
-        auto v = std::stoi(hex.substr(i * 2, 2), nullptr, 16);
-        if (!i)
-            v = (v & 0xfc) | 2;
-        const char *digits = "0123456789ABCDEF";
-        if (i)
-            mac += ':';
-        mac += digits[v >> 4];
-        mac += digits[v & 15];
-    }
-    uint32_t addr = ntohl(net::address(ip, 0).sin_addr.s_addr);
-    return {display,
-            "castora-" + hex.substr(0, 12),
-            mac,
-            {uint8_t(addr >> 24), uint8_t(addr >> 16), uint8_t(addr >> 8), uint8_t(addr)},
-            uint16_t(port)};
-}
-Bytes announcement(const Identity &d, uint32_t ttl) { return packet(d, records(d), ttl); }
+Bytes announcement(const Identity &d, bool goodbye) { return packet(d, records(d), goodbye ? 0 : 4500); }
 Bytes probe(const Identity &d) {
+    const auto all = records(d);
+    std::set<Name> owners;
+    unsigned unique = 0;
+    for (const auto &r : all) {
+        if (r.type != 12) {
+            owners.insert(r.owner);
+            ++unique;
+        }
+    }
     Bytes b;
-    put16(b, 0);
-    put16(b, 0);
-    put16(b, 2);
-    put16(b, 0);
-    put16(b, 3);
-    put16(b, 0);
-    for (auto n : {instance(d), host(d)}) {
-        name(b, n);
+    for (unsigned word : {0u, 0u, static_cast<unsigned>(owners.size()), 0u, unique, 0u})
+        put16(b, word);
+    for (const auto &owner : owners) {
+        name(b, owner);
         put16(b, 255);
         put16(b, 1);
     }
-    for (auto r : records(d))
-        if (r.second != 12) {
-            auto data = record(d, r, 120, false);
-            b.insert(b.end(), data.begin(), data.end());
+    for (const auto &r : all) {
+        if (r.type != 12) {
+            record(b, d, r, r.lifetime(), false, nullptr);
         }
+    }
     return b;
 }
 DnsReply answer(const Bytes &b, const Identity &d, bool legacy) {
     if (b.size() < 12 || b.size() > 9000 || (u16(b, 2) & 0x7800))
         return {};
-    bool response = (u16(b, 2) & 0x8000) != 0, unicast = legacy;
+    bool response = (u16(b, 2) & 0x8000) != 0, multicast_question = false;
     unsigned questions = u16(b, 4), answers = u16(b, 6), authority = u16(b, 8), additional = u16(b, 10);
     if (questions > 32 || answers + authority + additional > 96)
         return {};
-    auto all = records(d);
-    all.push_back({enumeration, 12});
+    const auto all = records(d, true);
     std::set<unsigned> requested, suppressed;
     Bytes echo;
     size_t p = 12;
-    bool matched = false;
     for (unsigned i = 0; i < questions; i++) {
         Name n;
         if (!readname(b, p, n) || p + 4 > b.size())
@@ -202,16 +193,10 @@ DnsReply answer(const Bytes &b, const Identity &d, bool legacy) {
         if ((cl & 0x7fff) != 1)
             continue;
         for (unsigned k = 0; k < all.size(); k++)
-            if (equal(n, all[k].first) && (t == all[k].second || t == 255)) {
-                matched = true;
+            if (equal(n, all[k].owner) && (t == all[k].type || t == 255)) {
                 requested.insert(k);
-                if (cl & 0x8000)
-                    unicast = true;
-                if (k == 0 || k == 1) {
-                    requested.insert(1);
-                    requested.insert(2);
-                    requested.insert(3);
-                }
+                if (!(cl & 0x8000))
+                    multicast_question = true;
             }
     }
     for (unsigned i = 0; i < answers + authority + additional; i++) {
@@ -225,7 +210,7 @@ DnsReply answer(const Bytes &b, const Identity &d, bool legacy) {
         if (p + len > b.size())
             return {};
         for (unsigned k = 0; k < all.size() && (cl & 0x7fff) == 1; k++)
-            if (equal(n, all[k].first) && t == all[k].second) {
+            if (equal(n, all[k].owner) && t == all[k].type) {
                 bool same = false;
                 if (t == 1)
                     same = len == 4 && std::equal(d.address.begin(), d.address.end(), b.begin() + p);
@@ -233,39 +218,48 @@ DnsReply answer(const Bytes &b, const Identity &d, bool legacy) {
                     size_t q = p + 6;
                     Name target;
                     same = len >= 7 && u16(b, p + 4) == d.port && readname(b, q, target) && q == p + len &&
-                           equal(target, host(d));
+                           equal(target, all[k].target);
                 } else if (t == 12) {
                     size_t q = p;
                     Name target;
-                    same =
-                        readname(b, q, target) && q == p + len && equal(target, k == 4 ? service : instance(d));
+                    same = readname(b, q, target) && q == p + len && equal(target, all[k].target);
                 } else if (t == 16) {
-                    auto rr = record(d, all[k], ttl);
-                    Bytes prefix;
-                    name(prefix, n);
-                    auto offset = prefix.size() + 10;
-                    same = rr.size() == offset + len &&
-                           std::equal(b.begin() + p, b.begin() + p + len, rr.begin() + offset);
+                    auto txt = discovery_txt(d, all[k].service);
+                    same = txt.size() == len && std::equal(txt.begin(), txt.end(), b.begin() + p);
                 }
                 if (ttl &&
                     ((response && (t == 1 || t == 33)) ||
                      (!response && i >= answers && i < answers + authority && (t == 1 || t == 33))) &&
                     !same)
                     return {DnsRoute::Conflict, {}};
-                if (i < answers && same && ttl >= 60)
+                if (!legacy && i < answers && same && ttl >= all[k].lifetime() / 2)
                     suppressed.insert(k);
             }
         p += len;
     }
-    if (response || !matched || p != b.size())
+    if (response || p != b.size())
         return {};
     std::vector<Record> rr;
-    for (auto k : requested)
-        if (!suppressed.count(k))
-            rr.push_back(all[k]);
+    std::set<unsigned> related;
+    for (auto k : requested) {
+        if (suppressed.count(k))
+            continue;
+        const auto &direct = all[k];
+        rr.push_back(direct);
+        if (direct.type == 33 || (direct.type == 12 && direct.owner != enumeration)) {
+            for (unsigned j = 0; j < all.size(); ++j)
+                if (all[j].type == 1 || all[j].owner == direct.target)
+                    related.insert(j);
+        }
+    }
     if (rr.empty())
         return {};
-    return {unicast ? DnsRoute::Unicast : DnsRoute::Multicast,
-            packet(d, rr, legacy ? 10 : 120, legacy ? u16(b, 0) : 0, echo, legacy ? questions : 0)};
+    const auto direct_count = rr.size();
+    for (auto k : related)
+        if (!requested.count(k) && !suppressed.count(k))
+            rr.push_back(all[k]);
+    return {legacy || !multicast_question ? DnsRoute::Unicast : DnsRoute::Multicast,
+            packet(d, rr, legacy ? 10 : 4500, rr.size() - direct_count, legacy ? u16(b, 0) : 0,
+                   echo, legacy ? questions : 0)};
 }
 } // namespace castora::airplay

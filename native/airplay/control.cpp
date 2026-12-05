@@ -310,9 +310,10 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
     if (r.method == "GET" && path == "/info")
         return {200, info_plist(identity_), "application/x-apple-binary-plist"};
     if (r.method == "GET" && path == "/server-info")
-        return info(key("deviceid", string(identity_.device_id)) + key("features", "<integer>17</integer>") +
-                    key("model", string("Castora1,1")) + key("protovers", string("1.0")) +
-                    key("srcvers", string("1.0")));
+        return info(key("deviceid", string(identity_.device_id)) +
+                    key("features", "<integer>" + std::to_string(identity_.profile.features) + "</integer>") +
+                    key("model", string(identity_.profile.model)) + key("protovers", string("1.0")) +
+                    key("srcvers", string(identity_.profile.source_version)));
     if (path == "/reverse" && r.method == "POST") {
         if (lower(r.header("upgrade")) != "ptth/1.0" ||
             lower(r.header("connection")).find("upgrade") == std::string::npos)
@@ -320,7 +321,7 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
         return {101, {}, {}, true};
     }
     if (path == "/pair-setup" || path == "/pair-verify" || path == "/fp-setup" || path == "/stream" ||
-        path == "/auth-setup")
+        path == "/auth-setup" || r.method == "SETUP" || r.method == "ANNOUNCE" || r.method == "RECORD")
         return {501};
     tick(b);
     const bool replaceEnded = r.method == "POST" && path == "/play" &&

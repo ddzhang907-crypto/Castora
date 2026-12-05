@@ -75,6 +75,7 @@ def run(serial, output, exercise_switch=False):
 
     def activate(targets, remote_input=False):
         visited = set()
+        last_target = None
         for attempt in range(10):
             view = tree()
             node = button(view, targets)
@@ -101,6 +102,11 @@ def run(serial, output, exercise_switch=False):
                 continue
             assert node is not None, (targets, words(view))
             if not remote_input:
+                # The system settings activity can return in a different orientation.
+                geometry = (view.get("rotation"), node.get("bounds"))
+                if last_target != geometry:
+                    last_target = geometry
+                    continue
                 x, y = center(node)
                 shell("input", "tap", str(x), str(y))
                 return
@@ -124,16 +130,26 @@ def run(serial, output, exercise_switch=False):
             key(move)
         raise AssertionError(("Unreachable", targets))
 
-    def expect(label):
+    def expect(label, *, clickable=False):
         end = time.monotonic() + 18
         while time.monotonic() < end:
             view = tree()
-            if words(view).intersection(labels[label]):
+            present = (
+                button(view, labels[label]) is not None
+                if clickable else bool(words(view).intersection(labels[label]))
+            )
+            if present:
                 return view
         raise AssertionError(("Missing", label, words(view)))
 
     def act(label, remote_input=False):
         activate(labels[label], remote_input)
+
+    def brand_bounds(view):
+        return next(
+            n.get("bounds") for n in view.iter("node")
+            if n.get("package") == PACKAGE and n.get("content-desc") == "Castora 映界"
+        )
 
     try:
         key("KEYCODE_WAKEUP")
@@ -166,7 +182,13 @@ def run(serial, output, exercise_switch=False):
             resolved,
         )
         assert "Status: ok" in launch, launch
-        home = expect("guide")
+        home = expect("guide", clickable=True)
+        home_rotation, home_brand = home.get("rotation"), brand_bounds(home)
+
+        def check_frame(view):
+            if view.get("rotation") == home_rotation:
+                assert brand_bounds(view) == home_brand, "Navigation moved or resized the shared header"
+
         states = (
             "reception_ready",
             "cast_off",
@@ -200,9 +222,10 @@ def run(serial, output, exercise_switch=False):
                 for n in system_view.iter("node")
             )
             key(4)
-        expect("guide")
+        expect("guide", clickable=True)
         act("settings", tv)
         panel = expect("cast_receiving")
+        check_frame(panel)
         switches = [n for n in panel.iter("node") if n.get("checkable") == "true"]
         assert len(switches) == 1
         assert any(re.search(r"(Version |软件版本 )\d", s) for s in words(panel))
@@ -248,20 +271,24 @@ def run(serial, output, exercise_switch=False):
             )
         key(4)
         act("guide", tv)
-        guide = expect("guide_ios_1_title")
+        guide = expect("guide_apple_1_title")
+        check_frame(guide)
+        assert words(guide).intersection(labels["guide_apple_devices"])
         assert words(guide).intersection(labels["cast_localnet"])
         act("cast_next", tv)
-        expect("guide_ios_2_title")
+        entry = expect("guide_apple_2_title")
+        assert words(entry).intersection(labels["guide_control_center"])
+        capture("guide-entry")
         act("cast_next", tv)
-        picker = expect("guide_ios_3_title")
+        picker = expect("guide_apple_3_title")
         assert words(picker).intersection(
             words(home) - set().union(*labels.values()) - {"Castora 映界"}
         )
         capture("guide")
         act("cast_next", tv)
-        expect("guide_ios_4_title")
-        act("cast_mac")
-        expect("guide_mac_1_title")
+        expect("guide_apple_4_title")
+        act("cast_prev", tv)
+        expect("guide_apple_3_title")
         act("cast_apps")
         expect("guide_media_1_title")
         act("cast_next")
@@ -272,7 +299,8 @@ def run(serial, output, exercise_switch=False):
         expect("guide_faq_5_answer")
         capture("guide-faq")
         key(4)
-        home = expect("guide")
+        home = expect("guide", clickable=True)
+        check_frame(home)
         if tv:
             assert button(home, labels["guide"]).get("focused") == "true", (
                 "Guide origin lost"
@@ -280,7 +308,7 @@ def run(serial, output, exercise_switch=False):
         print(
             f"PASS API {shell('getprop', 'ro.build.version.sdk')} {shell('wm', 'size')}, "
             f"{'TV D-pad' if tv else 'touch'}: launcher, direct system network settings, master switch, "
-            "version, four illustrated steps, live device name, Mac, media apps, FAQ and return focus."
+            "version, shared Apple steps, top-right Control Center, live receiver name, media apps, FAQ and return focus."
         )
     finally:
         shell("rm", "-f", remote)

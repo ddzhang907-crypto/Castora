@@ -62,9 +62,10 @@ def discover(local, receiver, protocol):
             elif data[:2] == packet[:2]:
                 answers = records(data)
                 for instance, kind, txt in answers:
-                    if kind == 16 and txt.get("model") == "Castora1,1" and (SERVICE, 12, instance) in answers:
+                    if kind == 16 and (SERVICE, 12, instance) in answers:
                         for name, record, value in answers:
-                            if name == instance and record == 33 and (value[1], 1, receiver) in answers:
+                            if (name == instance and record == 33 and value[1].startswith("castora-")
+                                    and (value[1], 1, receiver) in answers):
                                 return value[0]
     raise AssertionError(f"No {protocol} multicast discovery response from {receiver} on {local}")
 

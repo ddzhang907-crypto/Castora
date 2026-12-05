@@ -29,17 +29,20 @@ def run(b):
     for preset,want in [('offline','offline'),('starting','starting'),('partial','partial'),('fail','fail')]:
         show(b,'tv',{'case':preset});assert get('stateKey()')==want
     print('PASS single master switch, safe exit, grant/deny and LAN handoff, failure, partial and pending states')
-    for cat,src in [('apple','ios'),('apple','mac'),('apps','media')]:
-        show(b,'tv',{'page':'guide','cat':cat,'source':src,'name':'Studio North <TV>'})
+    for cat in ('apple','apps'):
+        show(b,'tv',{'page':'guide','cat':cat,'name':'Studio North <TV>'})
         for step in range(4):
             assert get('ui.step')==step
             assert get("by('view').querySelector('figcaption').textContent")=='操作示意'
+            if cat=='apple':
+                assert get("by('view').querySelector('.device-family').innerText")=='iPhone、iPad 和 Mac'
+                if step>0:assert get("by('view').querySelector('.guide-menubar strong').innerText")=='控制中心'
             if step==2:assert get("by('view').querySelector('.chosen').innerText.includes('Studio North <TV>')")
             click('next')
         assert get('ui.page')=='home'
     show(b,'tv',{});key(b,'Enter');expect('cat-apple');key(b,'ArrowRight');expect('cat-apps');key(b,'Enter');assert get('ui.category')=='apps'
-    key(b,'ArrowRight');expect('cat-faq');key(b,'Enter');click('issue-4');assert get("by('view').innerText.includes('整屏镜像和纯音频')")
-    print('PASS 12 illustrated guide steps, three sender paths, live receipt name, D-pad categories and FAQ')
+    key(b,'ArrowRight');expect('cat-faq');key(b,'Enter');click('issue-4');assert get("by('view').innerText.includes('镜像和纯音频仍在接入')")
+    print('PASS eight illustrated steps, shared Apple and media guides, receiver name, D-pad categories and FAQ')
     show(b,'tv',{'page':'video'});expect('time');assert not visible('extras') and visible('time')
     def check_transport():
         assert get("""(()=>{let b=document.querySelector('[data-act=play]'),i=b.querySelector('.icon').getBoundingClientRect(),r=b.getBoundingClientRect();return getComputedStyle(b).backgroundColor==='rgba(0, 0, 0, 0)'&&r.width>=48&&r.height>=48&&i.width<=22})()""")

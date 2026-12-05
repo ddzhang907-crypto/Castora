@@ -25,17 +25,29 @@
 .version{align-self:flex-end;padding:0 var(--inset) 22px;font-size:.84em;color:var(--secondary);font-variant-numeric:tabular-nums;flex:none}
 .guide-page{flex:1 0 auto;display:flex;flex-direction:column;gap:15px;padding:13px var(--inset) 25px;min-height:0}
 .guide-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.guide-head h1{font-size:2.05em}.guide-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.guide-tabs button,.source-tabs button{border-radius:999px;padding:7px 14px;min-height:39px;font-size:.89em;white-space:nowrap;color:var(--secondary);font-weight:550}
-.guide-tabs button[aria-pressed=true]{background:var(--blue-tint);color:var(--blue-strong)}.source-tabs{display:flex;gap:12px;align-items:center}.source-tabs button{padding:4px 8px;min-height:32px;font-size:.83em}.source-tabs button[aria-pressed=true]{color:var(--blue-strong);background:white;box-shadow:0 0 0 1px var(--line)}
+.guide-tabs button{border-radius:999px;padding:7px 14px;min-height:39px;font-size:.89em;white-space:nowrap;color:var(--secondary);font-weight:550}
+.guide-tabs button[aria-pressed=true]{background:var(--blue-tint);color:var(--blue-strong)}.device-family{color:var(--secondary)}
 .guide-main{display:grid;grid-template-columns:.92fr 1.08fr;gap:35px;align-items:center;flex:1;padding-top:4px}.step-copy{min-width:0}.step-eyebrow{display:flex;align-items:center;flex-wrap:wrap;gap:12px;color:var(--blue);font-size:.86em;font-weight:590;letter-spacing:.015em}.step-eyebrow .step-no{white-space:nowrap;font-variant-numeric:tabular-nums}
 .step-copy h2,.faq-answer h2{font-size:2.14em;line-height:1.2;margin:12px 0 11px;overflow-wrap:anywhere}.step-copy p,.faq-answer p{color:var(--secondary);font-size:1em;line-height:1.65;text-wrap:pretty}
-.step-actions{display:flex;align-items:center;gap:10px;margin-top:18px}.step-actions .pill{min-height:43px}.step-actions .primary{padding-inline:21px}
+.step-actions{display:flex;align-items:center;gap:10px;margin-top:18px}.step-actions .pill{min-height:48px}.step-actions .primary{padding-inline:21px}
 .guide-progress{display:flex;gap:7px;align-items:center;margin-top:5px}.guide-progress i{width:19px;height:3px;background:#c3cad4;border-radius:4px}.guide-progress i.current{background:var(--blue)}.guide-progress i.past{background:#8c9ebb}
 .diagram{position:relative;width:100%;aspect-ratio:1.54;min-height:150px;max-height:260px;border-radius:22px;display:grid;place-items:center;background:linear-gradient(135deg,#e5eaf2,#dae3ef);overflow:hidden}
 .diagram-inner{display:grid;place-items:center;width:87%;height:75%;padding-bottom:4px;align-content:center}.diagram figcaption{color:#53637a;position:absolute;bottom:12px;right:16px;font-size:.72em;font-weight:530}
 .network-map{display:flex;width:90%;gap:8%;align-items:center;justify-content:space-between;position:relative}.net-line{position:absolute;top:50%;left:5%;right:5%;border-top:2px dashed #93a5be}.network-map span{position:relative;display:grid;place-items:center;background:#f6f8fb;width:51px;height:51px;border-radius:14px;color:var(--blue)}.network-map span .icon{width:28px;height:28px}.network-map .router{background:var(--blue);color:white;width:48px;height:48px;border-radius:50%}.network-legend{color:var(--secondary);margin-top:14px;font-size:.89em}
-.diagram-player{width:min(80%,266px);overflow:hidden;border-radius:10px;border:3px solid #404a59;background:#273242;box-shadow:0 7px 16px #37455e29;position:relative}.diagram-image{width:100%;aspect-ratio:16/8;background:url('../assets/film.webp') center/cover}.tiny-controls{display:flex;align-items:center;gap:9px;color:white;padding:6px 8px;font-size:.77em;background:#283341}.tiny-controls .icon{width:10px;height:10px}.tiny-controls i{flex:1;height:2px;background:#8995a2}.tiny-controls strong{background:#e1e9f6;border-radius:999px;color:#2c4168;padding:3px 10px}.mac-player{border-radius:6px}.d-output:has(.mac-player):after{content:"";position:absolute;width:58%;height:3px;top:75%;border-radius:3px;background:#788595;pointer-events:none}
-.picker{border-radius:18px;background:var(--surface);width:87%;max-width:290px;padding:12px 13px;box-shadow:0 6px 18px #33436312}.picker-title{font-size:.83em;line-height:1.15;color:var(--secondary);margin:0 7px 7px}.pickrow{display:flex;align-items:center;gap:8px;padding:7px;border-radius:9px;font-size:.92em;line-height:1.25}.pickrow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pickrow .icon{width:17px;height:17px}.pickrow .icon:last-child:not(:first-child){margin-left:auto}.pickrow.chosen{background:#e6ecf8;color:var(--blue-strong);font-weight:590}
+.guide-output{width:100%;height:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-end;overflow:hidden;border-radius:10px;background:url('../assets/film.webp') center/cover}
+.diagram-inner:has(.guide-output){display:flex;align-items:stretch;padding:0}
+.guide-menubar{align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 7px;background:#f6f7f9;line-height:1.25;font-size:.76em;font-weight:580;color:var(--secondary)}
+.guide-menubar strong{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;color:white;background:var(--blue-strong)}
+.guide-menubar .icon,.pickrow .icon{width:13px;height:13px;flex:none}
+.picker{width:76%;margin:3px 5px 0 0;padding:5px;background:var(--surface);border-radius:8px;font-size:.81em}
+.picker-title{color:var(--secondary);padding:0 4px 2px}
+.pickrow{display:flex;align-items:center;gap:5px;padding:3px 4px;border-radius:5px;line-height:1.24}
+.pickrow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pickrow .icon{color:var(--blue)}
+.pickrow.chosen{background:var(--blue-tint);font-weight:590}
+#canvas[data-compact-actions=true] .step-actions{gap:4px}
+#canvas[data-compact-actions=true] .step-actions .pill{min-height:48px;font-size:14px;gap:4px;padding:0 12px;border:7px solid transparent;background:var(--soft);background-clip:padding-box;color:var(--ink)}
+#canvas[data-compact-actions=true] .step-actions .icon-only{padding:0}
+#canvas[data-compact-actions=true] .step-actions .icon{width:14px;height:14px}
 .faq-panel{display:grid;grid-template-columns:1fr 1.04fr;gap:33px;flex:1;align-items:center}.faq-list{display:flex;flex-direction:column;align-items:stretch;gap:3px}.faq-list button{display:flex;align-items:center;justify-content:space-between;text-align:left;min-height:39px;border-radius:15px;padding:8px 13px;font-size:.95em}.faq-list button.active{background:#e2e9f3;color:var(--blue)}.faq-list button .icon{width:14px;height:14px}.faq-answer{padding:16px 8px}.faq-answer .icon{color:var(--blue);width:27px;height:27px}.faq-answer h2{font-size:1.55em}
 #canvas[data-tight=true][data-axis=wide] .header{margin-top:9px;min-height:46px}
 #canvas[data-tight=true][data-axis=wide] .home{min-height:250px;padding-top:1px;padding-bottom:17px}.home .home-mobile-net .pill{padding-inline:0}

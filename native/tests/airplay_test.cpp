@@ -7,15 +7,25 @@ static void expect(bool ok, const char *what) {
         throw std::runtime_error(what);
 }
 int main() {
-    auto id = identity("Living.Room", "72bc81ae-07ae-4300-a1ce-779954c18bf6", "127.0.0.1", 7368);
+    const std::string uuid = "72bc81ae-07ae-4300-a1ce-779954c18bf6";
+    const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    auto id = identity("Living.Room", uuid, "127.0.0.1", 7368, key);
     expect(id.name == "Living.Room" && id.device_id == "72:BC:81:AE:07:AE", "DNS label and local identity");
-    auto ours = announcement(id, 120);
+    auto ours = announcement(id);
+    const std::string living_room = u8"\u5ba2\u5385\u7535\u89c6";
+    auto long_name = identity(std::string(46, 'a') + living_room + u8"\U0001f600" + living_room,
+                              uuid, "127.0.0.1", 7368, key);
+    auto renamed = long_name.numbered(12);
+    expect(renamed.raop_name == "72BC81AE07AE@" + std::string(45, 'a') + " (12)" &&
+           renamed.name == std::string(46, 'a') + living_room + " (12)" &&
+           renamed.host == long_name.host + "-12" && renamed.pairing_id == id.pairing_id,
+           "UTF-8 name budgets and stable receiver identity during a collision");
     expect(answer(ours, id, false).route == DnsRoute::Ignore, "self announcement");
     auto other = id;
     other.host = "different-host";
     other.port = 7369;
-    expect(answer(announcement(other, 120), id, false).route == DnsRoute::Conflict, "conflicting unique SRV");
-    expect(answer(announcement(other, 0), id, false).route == DnsRoute::Ignore, "goodbye ignored for conflict");
+    expect(answer(announcement(other), id, false).route == DnsRoute::Conflict, "conflicting unique SRV");
+    expect(answer(announcement(other, true), id, false).route == DnsRoute::Ignore, "goodbye ignored for conflict");
     expect(answer(probe(other), id, false).route == DnsRoute::Conflict, "conflict in proposed records");
     for (size_t size = 0; size < ours.size(); ++size) {
         auto partial = Bytes(ours.begin(), ours.begin() + size);
@@ -27,8 +37,18 @@ int main() {
     auto qu = query;
     qu[qu.size() - 2] = 0x80;
     expect(answer(qu, id, false).route == DnsRoute::Unicast, "QU query");
-    query[7] = 4;
-    query.insert(query.end(), ours.begin() + 12, ours.end());
+    auto mixed = qu;
+    mixed[5] = 2;
+    mixed.insert(mixed.end(), {5, '_', 'r', 'a', 'o', 'p', 0xc0, 21, 0, 12, 0, 1});
+    const auto dual = answer(mixed, id, false);
+    expect(dual.route == DnsRoute::Multicast && dual.packet.at(7) == 2 && dual.packet.at(11) == 5,
+           "combined QU AirPlay and QM RAOP browse resolves both services and one shared address");
+    query[7] = 1;
+    // A sender with a fresh cached PTR need not receive another browse response.
+    query.insert(query.end(), {0xc0, 12, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, uint8_t(id.name.size() + 3),
+                               uint8_t(id.name.size())});
+    query.insert(query.end(), id.name.begin(), id.name.end());
+    query.insert(query.end(), {0xc0, 12});
     expect(answer(query, id, false).route == DnsRoute::Ignore, "known answers suppressed");
     Request req;
     size_t used;

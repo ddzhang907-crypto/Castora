@@ -11,21 +11,24 @@ data class AirPlayBinding(val address: String, val prefix: Int, val wifi: Boolea
 
 internal object NativeAirPlay {
     init { System.loadLibrary("castora_airplay_jni") }
-    external fun open(address: String, prefix: Int, name: ByteArray, uuid: String): Long
+    external fun open(address: String, prefix: Int, name: ByteArray, uuid: String, publicKey: String): Long
     external fun pump(handle: Long, callback: AirPlayCallbacks): Boolean
     external fun close(handle: Long)
 }
 
 class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding?) : ProtocolAdapter {
     override val protocol = CastProtocol.AirPlay
-    private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+    private val app = context.applicationContext
+    private val wifi = app.getSystemService(WifiManager::class.java)
+    private val publicKey by lazy { discoveryPublicKey(app) }
     override suspend fun listen(input: ReceiverInput) = withContext(Dispatchers.IO) {
         input.recoverNetworkListener {
             val config = checkNotNull(binding())
             val lock = if (config.wifi) wifi?.createMulticastLock("Castora AirPlay discovery") else null
             lock?.acquire()
             try {
-                val native = NativeAirPlay.open(config.address, config.prefix, config.name.encodeToByteArray(), config.uuid.toString())
+                val native = NativeAirPlay.open(config.address, config.prefix, config.name.encodeToByteArray(),
+                    config.uuid.toString(), publicKey)
                 val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"))
                 try {
                     var ready = false

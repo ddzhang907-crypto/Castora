@@ -10,9 +10,10 @@ void fail(JNIEnv *env) {
 } // namespace
 extern "C" JNIEXPORT jlong JNICALL Java_app_castora_airplay_NativeAirPlay_open(JNIEnv *e, jobject, jstring addr,
                                                                                jint prefix, jbyteArray name,
-                                                                               jstring uuid) {
+                                                                               jstring uuid, jstring public_key) {
     try {
-        return reinterpret_cast<jlong>(new Server(ascii(e, addr), prefix, bytes(e, name), ascii(e, uuid)));
+        return reinterpret_cast<jlong>(new Server(ascii(e, addr), prefix, bytes(e, name), ascii(e, uuid),
+                                                  ascii(e, public_key)));
     } catch (const std::exception &) {
         fail(e);
         return 0;
