@@ -37,6 +37,7 @@ internal class SenderDataSource(private val source: SenderResources, private val
         return supplied.open(DataSpec(dataSpec.uri))
     }
     override fun getUri(): Uri? = current?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders.orEmpty()
     override fun read(buffer: ByteArray, offset: Int, length: Int) = checkNotNull(current).read(buffer, offset, length)
     override fun close() { current?.close(); current = null }
     companion object {

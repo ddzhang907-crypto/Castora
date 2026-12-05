@@ -42,6 +42,7 @@ class PlaybackController(context: Context) {
     private val time = MutableStateFlow(MediaClock())
     val clock = time.asStateFlow()
     private var exo: ExoPlayer? = null
+    private var platform: PlatformVideo? = null
     private var surface: SurfaceView? = null
     private var work: CoroutineScope? = null
     private var client: OkHttpClient? = null
@@ -57,6 +58,7 @@ class PlaybackController(context: Context) {
     fun selectAudio(owner: SessionId?) {
         audioOwner = owner
         exo?.volume = gain()
+        platform?.setGain(gain())
         liveDecoder?.gain = if (current.value?.id == owner) liveGain else 0f
     }
     private var liveDecoder: LiveDecoder? = null
@@ -182,6 +184,7 @@ class PlaybackController(context: Context) {
                 volume?.let { this@PlaybackController.volume = it.coerceIn(0,100) }
                 muted?.let { this@PlaybackController.muted = it }
                 exo?.volume = gain()
+                platform?.setGain(gain())
                 time.value = time.value.copy(volume = this@PlaybackController.volume, muted = this@PlaybackController.muted)
                 true
             }
@@ -193,10 +196,11 @@ class PlaybackController(context: Context) {
     fun attach(view: SurfaceView) {
         surface = view; view.holder.addCallback(surfaceChanges)
         liveDecoder?.surface = view.holder.surface; exo?.setVideoSurfaceView(view)
+        platform?.display(view.holder)
     }
     fun detach(view: SurfaceView) {
         view.holder.removeCallback(surfaceChanges)
-        if (surface === view) { liveDecoder?.surface = null; exo?.clearVideoSurfaceView(view); surface = null }
+        if (surface === view) { liveDecoder?.surface = null; exo?.clearVideoSurfaceView(view); platform?.display(null); surface = null }
     }
 
     private fun release() {
@@ -208,6 +212,7 @@ class PlaybackController(context: Context) {
         work?.cancel(); work = null
         imageTask = null; imageReady = false; wantsPlay = false
         exo?.release(); exo = null
+        platform?.close(); platform = null
         client?.dispatcher?.cancelAll(); client?.connectionPool?.evictAll(); client = null
         time.value = MediaClock(volume = volume, muted = muted)
     }
@@ -215,6 +220,44 @@ class PlaybackController(context: Context) {
     private fun preparePlayer(id: SessionId, http: OkHttpClient, media: UrlMedia) {
         val network = OkHttpDataSource.Factory(http).setUserAgent("Castora/1")
         val factory = media.resources?.let { SenderDataSource.factory(it, network) } ?: network
+        fun usePlatform(position: Long, play: Boolean, reason: String): Boolean {
+            if (media.kind != ContentKind.Video || platform != null || current.value?.id != id) return false
+            val wasPaused = time.value.phase == MediaPhase.Paused || (wantsPlay && !play)
+            val previous = exo
+            exo = null
+            previous?.release()
+            return try {
+                val relay = PlatformMediaRelay(media.uri, media.mime, factory, media.preparePlaylist)
+                val fallback = try {
+                    PlatformVideo(app, relay, position, play, wasPaused,
+                        { current.update { if (it?.id == id) it.copy(firstFrame = true) else it } },
+                        { w, h -> current.update { if (it?.id == id) it.copy(aspect = w.toFloat() / h) else it } },
+                        { failure ->
+                            if (current.value?.id == id) {
+                                current.update { it?.copy(failure = failure) }
+                                time.update { it.copy(phase = MediaPhase.Error) }
+                            }
+                        })
+                } catch (failure: Exception) { relay.close(); throw failure }
+                platform = fallback
+                current.update { it?.copy(firstFrame = false) }
+                time.update { it.copy(phase = MediaPhase.Buffering) }
+                fallback.prepare(surface?.holder, gain())
+                android.util.Log.i("CastoraMedia", "Video switched to platform MediaPlayer, Media3 reason=$reason")
+                true
+            } catch (failure: Exception) {
+                platform?.close()
+                platform = null
+                time.update { it.copy(phase = MediaPhase.Error) }
+                false
+            }
+        }
+        work?.launch {
+            while (isActive) {
+                exo?.let(::sample) ?: platform?.let { time.value = it.sample(time.value) }
+                delay(450)
+            }
+        }
         val item = MediaItem.fromUri(media.uri)
         fun hlsSource() = HlsMediaSource.Factory(factory).apply {
             media.preparePlaylist?.let { setPlaylistParserFactory(SourcePlaylistParser(it)) }
@@ -227,7 +270,10 @@ class PlaybackController(context: Context) {
                 val excluded = failedDecoder.get()
                 MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled).filter { it.name != excluded }
             }
-        val player = ExoPlayer.Builder(app, renderers).build()
+        val player = try { ExoPlayer.Builder(app, renderers).build() } catch (failure: IllegalStateException) {
+            if (usePlatform(0, false, "initialization")) return
+            throw failure
+        }
         var tryUnlabelledPlaylist = media.mime.isBlank()
         exo = player
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -269,9 +315,9 @@ class PlaybackController(context: Context) {
                         current.update { if (it?.id == id) it.copy(artwork = cover) else it }
                     }
             }
-            override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id) sample(player) }
+            override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id && exo === player) sample(player) }
             override fun onPlayerError(error: PlaybackException) {
-                if (current.value?.id != id) return
+                if (current.value?.id != id || exo !== player) return
                 if (tryUnlabelledPlaylist && error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
                     tryUnlabelledPlaylist = false
                     player.setMediaSource(hlsSource())
@@ -284,6 +330,8 @@ class PlaybackController(context: Context) {
                     player.prepare()
                     return
                 }
+                if (error.errorCode in 3000..4999 &&
+                    usePlatform(player.currentPosition.coerceAtLeast(0), player.playWhenReady, error.errorCode.toString())) return
                 val failure = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> MediaFailure.Network
@@ -293,15 +341,20 @@ class PlaybackController(context: Context) {
                 }
                 current.update { if (it?.id == id) it.copy(failure = failure) else it }
             }
-            override fun onRenderedFirstFrame() { current.update { if (it?.id == id) it.copy(firstFrame = true) else it } }
+            override fun onRenderedFirstFrame() {
+                if (exo === player) current.update { if (it?.id == id) it.copy(firstFrame = true) else it }
+            }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0)
+                if (exo === player && videoSize.width > 0 && videoSize.height > 0)
                     current.update { if (it?.id == id) it.copy(aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height) else it }
             }
         })
-        player.setMediaSource(source)
-        player.prepare()
-        work?.launch { while (isActive) { sample(player); delay(450) } }
+        try {
+            player.setMediaSource(source)
+            player.prepare()
+        } catch (failure: IllegalStateException) {
+            if (!usePlatform(0, false, "preparation")) throw failure
+        }
     }
     private fun sample(player: Player) {
         val phase = when {
@@ -324,6 +377,7 @@ class PlaybackController(context: Context) {
             else if (time.value.phase == MediaPhase.Error) loadImage(id, checkNotNull(client), item.media.uri)
             return true
         }
+        platform?.let { return it.command(command, position).also { _ -> time.value = it.sample(time.value) } }
         val p = exo ?: return false
         when (command) {
             SessionCommand.Resume -> {
