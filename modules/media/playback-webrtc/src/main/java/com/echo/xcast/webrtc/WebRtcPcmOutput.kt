@@ -11,7 +11,7 @@ import org.webrtc.audio.JavaAudioDeviceModule
 internal class WebRtcPcmOutput : JavaAudioDeviceModule.PcmOutput {
     private var sink: PcmAudioSink? = null
     private var rate = 48000
-    private var fallback = false
+    private var oboeFailures = 0
     private var nextNs = 0L
     private var lastAllowed = false
     @Volatile var allowed = false
@@ -28,15 +28,15 @@ internal class WebRtcPcmOutput : JavaAudioDeviceModule.PcmOutput {
         }
     }
     private fun create(): PcmAudioSink {
-        if (!fallback) {
+        while (oboeFailures < 2) {
             try {
                 val output = OboeAudioSink(rate, externallyClocked = true)
                 try { Log.i("WebcastAudio", output.diagnostics()); return output }
                 catch (failure: Exception) { output.close(); throw failure }
             } catch (failure: Exception) {
-                fallback = true; Log.w("WebcastAudio", "Oboe unavailable; using AudioTrack", failure)
+                oboeFailures++; Log.w("WebcastAudio", "Oboe open failed (attempt $oboeFailures)", failure)
             } catch (failure: LinkageError) {
-                fallback = true; Log.w("WebcastAudio", "Oboe linkage unavailable; using AudioTrack", failure)
+                oboeFailures = 2; Log.w("WebcastAudio", "Oboe library unavailable", failure)
             }
         }
         return AudioTrackSink(rate).also { Log.i("WebcastAudio", it.diagnostics()) }
@@ -52,8 +52,8 @@ internal class WebRtcPcmOutput : JavaAudioDeviceModule.PcmOutput {
             var output = checkNotNull(sink)
             try { output.checkHealth() }
             catch (failure: Exception) {
-                if (fallback) throw failure
-                output.close(); fallback = true; output = create(); sink = output
+                if (oboeFailures >= 2) throw failure
+                output.close(); oboeFailures++; output = create(); sink = output
                 timestampValid = false
             }
             val audible = allowed
@@ -82,9 +82,9 @@ internal class WebRtcPcmOutput : JavaAudioDeviceModule.PcmOutput {
             }
             bytes
         } catch (failure: Exception) {
-            if (!fallback) {
-                Log.w("WebcastAudio", "Oboe write failed; using AudioTrack", failure)
-                runCatching { sink?.close() }; sink = null; fallback = true; timestampValid = false
+            if (oboeFailures < 2) {
+                Log.w("WebcastAudio", "Oboe write failed; reopening output", failure)
+                runCatching { sink?.close() }; sink = null; oboeFailures++; timestampValid = false
                 runCatching { sink = create(); write(pcm, bytes) }.getOrElse {
                     Log.e("WebcastAudio", "AudioTrack fallback failed", it); -1
                 }

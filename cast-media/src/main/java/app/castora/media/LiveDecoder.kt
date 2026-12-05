@@ -4,23 +4,28 @@ import android.media.*
 import android.util.Log
 import android.view.Surface
 import app.castora.core.LiveFormat
+import com.echo.xcast.audio.OboeAudioSink
+import com.echo.xcast.common.android.HardwareVideoDecoders
 import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** A single owner drives the codecs. A slow device backpressures the sender through a bounded ingress queue. */
+/** Each track owns its decoder and queue. An audio device stall must not hold an available video frame. */
 internal class LiveDecoder(
+    private val mirror: Boolean,
     private val onVideo: (Int, Int) -> Unit,
     private val onAudio: () -> Unit,
     private val onError: () -> Unit,
 ) {
     private data class Packet(val format: LiveFormat, val bytes: ByteArray, val pts: Long, val rate: Int, val channels: Int)
-    private val queue = ArrayBlockingQueue<Packet>(96)
+    private val pictures = ArrayBlockingQueue<Packet>(96)
+    private val sounds = ArrayBlockingQueue<Packet>(96)
     private val queuedBytes = AtomicLong()
     private val running = AtomicBoolean(true)
-    private val reset = AtomicBoolean()
+    private val resetVideo = AtomicBoolean()
+    private val resetAudio = AtomicBoolean()
     val playedMs = AtomicLong()
     @Volatile var gain = 1f
     private var appliedGain = -1f
@@ -31,6 +36,10 @@ internal class LiveDecoder(
     private var video: MediaCodec? = null
     private var audio: MediaCodec? = null
     private var speaker: AudioTrack? = null
+    private var oboe: OboeAudioSink? = null
+    private var oboeRate = 0
+    private var oboeFailures = 0
+    private var pcm = ByteBuffer.allocateDirect(0)
     private var config: ByteArray? = null
     private var configuredSurface: Surface? = null
     private var audioType: LiveFormat? = null
@@ -42,10 +51,14 @@ internal class LiveDecoder(
     private var height = 720
     private var waitForIdr = true
     private val startupFrames = AvcStartupFrames()
-    private val worker = Thread(::decode, "Castora live decoder").apply { start() }
+    private val audioWorker = Thread({ decode(false) }, "Castora live audio").apply { start() }
+    private val videoWorker = if (mirror) Thread({ decode(true) }, "Castora live video").apply { start() } else null
 
     fun offer(format: LiveFormat, source: ByteBuffer, pts: Long, rate: Int, channels: Int): Boolean {
         if (!running.get()) return false
+        val picture = format == LiveFormat.Avc || format == LiveFormat.AvcConfig
+        if (picture && !mirror) return false
+        val queue = if (picture) pictures else sounds
         val size = source.remaining()
         if (size !in 1..4_194_304) return false
         if (queuedBytes.addAndGet(size.toLong()) > 8_388_608) {
@@ -58,9 +71,9 @@ internal class LiveDecoder(
         queuedBytes.addAndGet(-size.toLong())
         return false
     }
-    fun flush() { reset.set(true) }
-    fun close() { running.set(false); worker.interrupt() }
-    fun awaitClosed() { worker.join(2500) }
+    fun flush() { resetVideo.set(true); resetAudio.set(true) }
+    fun close() { running.set(false); audioWorker.interrupt(); videoWorker?.interrupt() }
+    fun awaitClosed() { audioWorker.join(); videoWorker?.join() }
     private fun sampleHead() {
         val track = speaker ?: return
         val head = track.playbackHeadPosition.toLong() and 0xffffffffL
@@ -69,24 +82,29 @@ internal class LiveDecoder(
         playedMs.set(sinkBase + frames * 1000 / track.sampleRate)
         if (appliedGain != gain) { appliedGain = gain; track.setVolume(appliedGain) }
     }
-    private fun drainQueue() {
+    private fun drainQueue(queue: ArrayBlockingQueue<Packet>) {
         while (true) {
             val p = queue.poll() ?: break
             queuedBytes.addAndGet(-p.bytes.size.toLong())
         }
     }
-    private fun decode() {
+    private fun decode(picture: Boolean) {
+        val queue = if (picture) pictures else sounds
+        val reset = if (picture) resetVideo else resetAudio
         try {
             while (running.get()) {
                 if (reset.getAndSet(false)) {
-                    drainQueue()
-                    startupFrames.clear()
-                    video?.release(); video = null
-                    audio?.release(); audio = null
-                    sampleHead(); speaker?.release(); speaker = null
-                    waitForIdr = true; hasPicture = false; hasSound = false
+                    drainQueue(queue)
+                    if (picture) {
+                        startupFrames.clear(); video?.release(); video = null
+                        waitForIdr = true; hasPicture = false
+                    } else {
+                        audio?.release(); audio = null
+                        sampleHead(); speaker?.release(); speaker = null
+                        oboe?.close(); oboe = null; hasSound = false
+                    }
                 }
-                updateVideoSurface()
+                if (picture) updateVideoSurface()
                 val p = queue.poll(10, TimeUnit.MILLISECONDS)
                 if (p != null) {
                     queuedBytes.addAndGet(-p.bytes.size.toLong())
@@ -103,25 +121,29 @@ internal class LiveDecoder(
                         else -> audioPacket(p)
                     }
                 }
-                video?.let { drain(it, true) }
-                audio?.let { drain(it, false) }
-                sampleHead()
+                if (picture) video?.let { drain(it, true) }
+                else { audio?.let { drain(it, false) }; sampleHead() }
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-        } catch (_: RuntimeException) {
-            if (running.get()) onError()
-        } catch (_: java.io.IOException) {
-            if (running.get()) onError()
+        } catch (error: Exception) {
+            if (running.getAndSet(false)) {
+                Log.w("CastoraLive", "Live track failed (video=$picture)", error)
+                onError()
+            }
         } finally {
             running.set(false)
-            drainQueue()
-            startupFrames.clear()
-            try { video?.release() } finally { try { audio?.release() } finally { speaker?.release() } }
+            drainQueue(queue)
+            if (picture) { startupFrames.clear(); video?.release() }
+            else { try { audio?.release() } finally { try { oboe?.close() } finally { speaker?.release() } } }
         }
     }
     private fun create(mime: String, format: MediaFormat, target: Surface?): MediaCodec {
-        val codec = MediaCodec.createDecoderByType(mime)
+        val codec = if (target == null) MediaCodec.createDecoderByType(mime) else {
+            val hardware = checkNotNull(HardwareVideoDecoders.findForVideo(mime, width, height)) { "No compatible hardware decoder for $mime" }
+            Log.i("CastoraLive", "Mirror video decoder=${hardware.name}")
+            MediaCodec.createByCodecName(hardware.name)
+        }
         try { codec.configure(format, target, null, 0); codec.start(); return codec }
         catch (error: Exception) { codec.release(); throw error }
     }
@@ -216,7 +238,46 @@ internal class LiveDecoder(
             }
         }
     }
-    private fun writePcm(bytes: ByteBuffer, rate: Int, channels: Int) {
+    private fun writePcm(input: ByteBuffer, rate: Int, channels: Int) {
+        var bytes = input
+        if (mirror && rate in listOf(44100, 48000) && channels in 1..2) {
+            val count = input.remaining() / (channels * 2)
+            if (pcm.capacity() < count * 4) pcm = ByteBuffer.allocateDirect(count * 4)
+            pcm.clear()
+            if (channels == 2) pcm.put(input) else repeat(count) {
+                val lo = input.get(); val hi = input.get()
+                pcm.put(lo).put(hi).put(lo).put(hi)
+            }
+            pcm.flip(); bytes = pcm
+            if (rate != oboeRate) { oboe?.close(); oboe = null; oboeRate = rate; oboeFailures = 0 }
+            while (running.get() && !resetAudio.get() && bytes.hasRemaining() && oboeFailures < 2) {
+                try {
+                    val output = oboe ?: OboeAudioSink(rate, interactive = true).also {
+                        oboe = it
+                        speaker?.release(); speaker = null
+                        Log.i("CastoraLive", "Mirror audio backend=Oboe rate=$rate")
+                    }
+                    output.volume(gain)
+                    val now = System.nanoTime() / 1000
+                    if (output.write(bytes, now, now) == 0) { output.checkHealth(); Thread.sleep(2) }
+                    else firstSound()
+                } catch (interrupted: InterruptedException) { throw interrupted }
+                catch (failure: IllegalStateException) { reopenAudio(failure) }
+                catch (failure: LinkageError) { reopenAudio(failure) }
+            }
+            if (!bytes.hasRemaining() || !running.get() || resetAudio.get()) return
+        } else { oboe?.close(); oboe = null }
+        val outputChannels = if (bytes === pcm) 2 else channels
+        writeAudioTrack(bytes, rate, outputChannels)
+    }
+    private fun reopenAudio(cause: Throwable) {
+        oboe?.close(); oboe = null; oboeFailures++
+        Log.w("CastoraLive", if (oboeFailures < 2) "Reopening Oboe" else "Mirror audio backend=AudioTrack", cause)
+    }
+    private fun firstSound() {
+        if (!hasSound) { hasSound = true; Log.d("CastoraLive", "Audio output started"); onAudio() }
+    }
+    private fun writeAudioTrack(bytes: ByteBuffer, rate: Int, channels: Int) {
         val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         var track = speaker
         if (track == null || track.sampleRate != rate || track.channelCount != channels) {
@@ -230,15 +291,11 @@ internal class LiveDecoder(
             appliedGain = gain; track.setVolume(appliedGain)
             track.play(); speaker = track
         }
-        while (running.get() && !reset.get() && bytes.hasRemaining()) {
+        while (running.get() && !resetAudio.get() && bytes.hasRemaining()) {
             val written = track.write(bytes,bytes.remaining(),AudioTrack.WRITE_NON_BLOCKING)
             check(written >= 0)
             if (written == 0) Thread.sleep(3)
-            else if (!hasSound) {
-                hasSound = true
-                Log.d("CastoraLive", "Audio output started")
-                onAudio()
-            }
+            else firstSound()
         }
     }
     private fun audioConfig(format: LiveFormat, rate: Int, channels: Int): ByteArray {

@@ -131,7 +131,7 @@ internal class RealtimeAudioSession(
         private var opus: OpusDecoder? = null
         private var output: RealtimeAudioSink? = null
         private var outputReady = false
-        private var oboeFailed = false
+        private var oboeFailures = 0
         private var pcmReceived = 0L
         private var pcmSourceUs: Long? = null
         private var pcmWrittenFrames = 0L
@@ -255,20 +255,20 @@ internal class RealtimeAudioSession(
             outputReady = true
         }
         private fun createAudioOutput(): RealtimeAudioSink {
-            if (options.audio == RealtimeOptions.AudioOutput.OBOE && !oboeFailed) {
+            while (options.audio == RealtimeOptions.AudioOutput.OBOE && oboeFailures < 2) {
                 try {
                     val sink = OboeAudioSink(requireNotNull(format).sampleRate, options.audioCatchUp, interactive, ultra, tolerateBursts)
                     try { log.write(TAG, "session=${id.value} ${sink.diagnostics()}", null); return sink }
                     catch (failure: Exception) { sink.close(); throw failure }
-                } catch (failure: Exception) { oboeFailed = true; log.write(TAG, "session=${id.value} Oboe open failed; fallback=AudioTrack", failure) }
-                catch (failure: LinkageError) { oboeFailed = true; log.write(TAG, "session=${id.value} Oboe unavailable; fallback=AudioTrack", failure) }
+                } catch (failure: Exception) { oboeFailures++; log.write(TAG, "Oboe open failed (attempt $oboeFailures)", failure) }
+                catch (failure: LinkageError) { oboeFailures = 2; log.write(TAG, "Oboe library unavailable", failure) }
             }
             return AudioTrackSink(requireNotNull(format).sampleRate).also { log.write(TAG, "session=${id.value} AudioTrack ${it.diagnostics()}", null) }
         }
         private fun fallback(failure: Exception) {
             avClock?.clear(); mirrorSync?.clear()
-            log.write(TAG, "session=${id.value} Oboe disconnected; fallback=AudioTrack", failure)
-            output?.close(); output = null; oboeFailed = true; writtenFrames = 0
+            log.write(TAG, "session=${id.value} Oboe disconnected", failure)
+            output?.close(); output = null; oboeFailures++; writtenFrames = 0
             if (allowed && !muted && level > 0) output = createAudioOutput()
         }
         private suspend fun fail(failure: Exception) {

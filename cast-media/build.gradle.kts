@@ -11,6 +11,8 @@ android {
 }
 dependencies {
     implementation(project(":cast-core"))
+    implementation(project(":common-android"))
+    implementation(project(":audio-output"))
     implementation(libs.media3.player)
     implementation(libs.media3.hls)
     implementation(libs.media3.http)

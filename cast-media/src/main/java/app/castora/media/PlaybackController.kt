@@ -72,7 +72,7 @@ class PlaybackController(context: Context) {
         work = scope
         current.value = Presentation(id, UrlMedia("", "", "", "", kind))
         time.value = MediaClock(MediaPhase.Buffering)
-        val decoder = LiveDecoder({ w, h -> scope.launch {
+        val decoder = LiveDecoder(kind == ContentKind.Mirroring, { w, h -> scope.launch {
             if (current.value?.id == id) {
                 // Keep the decoder buffer at the source size as Compose resizes its on-screen view.
                 surface?.holder?.setFixedSize(w, h)

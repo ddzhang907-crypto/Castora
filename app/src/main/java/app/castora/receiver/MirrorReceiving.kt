@@ -10,6 +10,7 @@ import com.echo.xcast.common.android.LanEndpoint
 import com.echo.xcast.receiver.UdpXCastAdvertiser
 import com.echo.xcast.receiver.XCastProtocolAdapter
 import com.echo.xcast.realtime.RealtimePlaybackFactory
+import com.echo.xcast.realtime.RealtimeOptions
 import com.echo.xcast.render.AndroidAudioFocusDriver
 import com.echo.xcast.render.RenderAudioFocus
 import com.echo.xcast.webcast.api.WebcastStreams
@@ -41,7 +42,8 @@ internal class MirrorReceiving(app: Context, scope: CoroutineScope, identity: St
     private val wire = XCastProtocolAdapter(scope, links, identity, name, UdpXCastAdvertiser(scope, bind, AndroidLogSink),
         AndroidLogSink, bind, inputContext = app)
     val remoteInput get() = wire.remoteInput
-    private val realTime = RealtimePlaybackFactory(wire.samples, AndroidLogSink, focus)
+    private val realTime = RealtimePlaybackFactory(wire.samples, AndroidLogSink, focus,
+        RealtimeOptions(videoLowLatency = true, audio = RealtimeOptions.AudioOutput.OBOE, audioCatchUp = true))
     private val local = MirrorAdapter(CastProtocol.XCast, wire, realTime, realTime)
     private val streams = WebcastStreams(MIRROR_LIMIT)
     private val rtc = WebRtcPlaybackFactory(app, scope, streams, focus)
