@@ -1,59 +1,73 @@
 package app.castora.receiver.design
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.unit.*
 import app.castora.receiver.R
 
-internal object Passage {
-    val background = Color(0xFF091B22)
-    val ink = Color(0xFFF2F8F3)
-    val secondary = Color(0xFFDEEBE8)
-    val accent = Color(0xFFCBF3DF)
-    val selected = Color(0xFFDAF6E4)
-    val onSelected = Color(0xFF102521)
-    val action = Color(0xFF19343D)
-    val panel = Color(0xFF142B35)
-    val line = Color(0xFF71898C)
-    val focus = Color(0xFFF1FFF3)
-    val pressed = Color(0xFFB8DFCF)
-    val warning = Color(0xFFFFE6B9)
-    val radius = 12.dp
-    val gap = 12.dp
-    val focusWidth = 2.5.dp
-    val focusGap = 2.dp
+internal object Castora {
+    val paper = Color(0xFFF5F6F8)
+    val ink = Color(0xFF202532)
+    val secondary = Color(0xFF525D70)
+    val line = Color(0xFFC8D0DA)
+    val blue = Color(0xFF334E83)
+    val primary = Color(0xFF283F70)
+    val focus = Color(0xFF4567A4)
+    val tint = Color(0xFFE2E9F5)
+    val soft = Color(0xFFE7EBF0)
+    val warning = Color(0xFF805025)
+    val matte = Color(0xFF171A20)
+    val musicInk = Color(0xFF342D36)
+    private val family =
+        FontFamily(Font(R.font.passage_regular), Font(R.font.passage_semibold, FontWeight.SemiBold))
 
-    private val family = FontFamily(
-        Font(R.font.passage_regular, FontWeight.Normal),
-        Font(R.font.passage_semibold, FontWeight.SemiBold),
-    )
-    fun text(size: Float, strong: Boolean = false, leading: Float = 1.32f, tracking: Float = 0f) = TextStyle(
-        fontFamily = family,
-        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
-        fontSize = size.sp, lineHeight = (size * leading).sp, letterSpacing = (size * tracking).sp,
-    )
-    val title = text(46f, true, 1.12f, -.043f)
-    val section = text(30f, true, 1.18f, -.032f)
-    val body = text(18f, leading = 1.45f)
-    val label = text(17f, true)
-    val small = text(15f)
+    fun text(size: Int, strong: Boolean = false, leading: Float = 1.4f) =
+        TextStyle(
+            fontFamily = family,
+            fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = size.sp,
+            lineHeight = (size * leading).sp,
+            letterSpacing = if (size >= 27) (-size * .035f).sp else 0.sp,
+        )
 }
 
-private val colors = darkColorScheme(
-    primary = Passage.accent, onPrimary = Passage.onSelected,
-    background = Passage.background, onBackground = Passage.ink,
-    surface = Passage.panel, onSurface = Passage.ink, onSurfaceVariant = Passage.secondary,
-    outline = Passage.line,
-)
+private val palette =
+    lightColorScheme(
+        primary = Castora.primary,
+        onPrimary = Color.White,
+        background = Castora.paper,
+        surface = Castora.paper,
+        onBackground = Castora.ink,
+        onSurface = Castora.ink,
+    )
 
 @Composable
-internal fun PassageTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = colors, content = content)
+internal fun CastoraFrame(tv: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = palette) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(Castora.matte).safeDrawingPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val landscape = maxWidth > maxHeight
+            val width = if (landscape) minOf(maxWidth, maxHeight * (16f / 9)) else maxWidth
+            val height = if (landscape) width * (9f / 16) else maxHeight
+            val density = LocalDensity.current
+            Box(Modifier.size(width, height).clipToBounds().background(Castora.paper)) {
+                if (tv && landscape) {
+                    val tvDensity = with(density) { Density(width.toPx() / 960f, fontScale) }
+                    CompositionLocalProvider(LocalDensity provides tvDensity) { content() }
+                } else content()
+            }
+        }
+    }
 }

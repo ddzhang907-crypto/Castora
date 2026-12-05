@@ -48,7 +48,7 @@ adb -s $serial shell input keyevent KEYCODE_BACK
 
 截图脚本使用设备临时文件和 adb pull，不通过 PowerShell 文本重定向传输 PNG；输出 `build/harness/screenshots/`。先确认选中的是测试设备，不抓取私人内容。Gradle 的设备测试可能面向多个已连接设备，按实际目标隔离设备并核验报告。
 
-首页回归脚本仅依赖 Python 3、ADB 与已安装的 debug APK。它冷启动选定的测试设备上的应用，使用 UI Automator 定位中英文操作项，通过实际方向键或点击验证指南、设置与返回。宽横屏触控布局直接检查常驻指南。可省略 `--screenshots` 只测行为。
+首页回归脚本仅依赖 Python 3、ADB 与已安装的 debug APK。它冷启动选定的测试设备上的应用，使用 UI Automator 定位中英文操作项，通过实际方向键或点击验证指南、设置与返回。验证首页直达系统网络设置、单一接收开关、分步指南及常见问题。可省略 `--screenshots` 只测行为。
 
 `PassageArtworkTest` 直接解码随 APK 分发的两档 WebP，验证原生像素和位图分配上限。各设备的五次采样通过测试包的 `PassageArtworkTest` 日志标签输出。AndroidX Test Runner 只进入测试 APK。
 

@@ -1,160 +1,299 @@
-"""Smoke-test the installed Castora debug home on an explicitly selected Android device."""
+"""Exercise the installed Castora UI through its public launcher, accessibility tree and input devices."""
+
 import argparse
+from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from media_fixture import restore_legacy_selection
 
 PACKAGE = "app.castora.receiver.debug"
-LABELS = {
-    "guide": ("Casting guide", "投屏指南"),
-    "settings": ("Settings", "设置"),
-    "back": ("Back", "返回"),
-    "step": ("Check receiver support", "确认接收能力"),
-    "version": ("Castora version", "映界版本"),
-    "system": ("Network settings", "网络设置"),
-    "dlna": ("Enable DLNA receiving", "Turn off DLNA receiving", "开启 DLNA 接收", "关闭 DLNA 接收"),
-    "airplay": ("Enable AirPlay video links", "Turn off AirPlay video links", "开启 AirPlay 视频链接接收", "关闭 AirPlay 视频链接接收"),
-    "ready": ("Ready to receive", "等待投屏"),
-    "unavailable": ("Not accepting sessions", "暂不接受投屏"),
-    "offline": ("Network offline", "网络已断开"),
-}
+RES = Path(__file__).resolve().parents[1] / "app/src/main/res"
 
 
-def run(serial, output):
+def run(serial, output, exercise_switch=False):
+    labels = {}
+    for locale in ("values", "values-zh-rCN"):
+        for catalog in ("strings", "experience"):
+            for entry in ET.parse(RES / locale / (catalog + ".xml")).getroot():
+                labels.setdefault(entry.get("name"), set()).add(entry.text or "")
+
     def adb(*args):
-        result = subprocess.run(["adb", "-s", serial, *args], capture_output=True, timeout=35)
-        if result.returncode:
-            details = (result.stderr or result.stdout).decode("utf-8", "replace").strip()
-            raise RuntimeError(f"ADB {args[0]} failed on {serial}: {details}")
-        return result.stdout
+        return subprocess.run(
+            ["adb", "-s", serial, *args], check=True, timeout=35, capture_output=True
+        ).stdout
 
     def shell(*args):
         return adb("shell", *args).decode("utf-8", "replace").strip()
 
+    def key(value):
+        shell("input", "keyevent", str(value))
+
+    tv = (
+        "feature:android.software.leanback"
+        in shell("pm", "list", "features").splitlines()
+    )
     remote = "/data/local/tmp/castora-home-" + uuid.uuid4().hex + ".xml"
 
-    def snapshot(expected):
-        deadline = time.monotonic() + 25
-        while time.monotonic() < deadline:
-            shell("uiautomator", "dump", remote)
-            try:
-                nodes = ET.fromstring(adb("exec-out", "cat", remote))
-            except ET.ParseError:
-                continue
-            if any(n.get("text") in LABELS[expected] and n.get("package") == PACKAGE for n in nodes.iter("node")):
-                return nodes
-        raise AssertionError(f"Did not reach {expected} in Castora")
+    def tree():
+        result = shell("uiautomator", "dump", remote)
+        assert remote in result, result
+        return ET.fromstring(adb("exec-out", "cat", remote))
 
-    def button(tree, key):
-        for n in tree.iter("node"):
-            if n.get("package") == PACKAGE and n.get("clickable") == "true":
-                if any(c.get("text") in LABELS[key] for c in n.iter("node")):
-                    return n
-        raise AssertionError(f"Missing actionable {key}")
+    def center(node):
+        l, t, r, b = map(int, re.findall(r"\d+", node.get("bounds")))
+        return (l + r) // 2, (t + b) // 2
+
+    def words(node):
+        return {
+            v
+            for n in node.iter("node")
+            for v in (n.get("text"), n.get("content-desc"))
+            if v
+        }
+
+    def button(view, targets):
+        return next(
+            (
+                n
+                for n in view.iter("node")
+                if n.get("package") == PACKAGE
+                and n.get("clickable") == "true"
+                and words(n).intersection(targets)
+            ),
+            None,
+        )
 
     def capture(name):
         if output:
-            output.mkdir(parents=True, exist_ok=True)
-            data = adb("exec-out", "screencap", "-p")
-            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-                raise AssertionError("Invalid ADB screenshot")
-            (output / (name + ".png")).write_bytes(data)
+            output.mkdir(exist_ok=True, parents=True)
+            png = adb("exec-out", "screencap", "-p")
+            assert png.startswith(b"\x89PNG\r\n\x1a\n")
+            (output / (name + ".png")).write_bytes(png)
 
-    def activate(key, tree):
-        action = button(tree, key)
-        if tv:
-            assert action.get("focused") == "true", f"Missing TV focus on {key}"
-            shell("input", "keyevent", "KEYCODE_DPAD_CENTER")
-        else:
-            left, top, right, bottom = map(int, re.findall(r"\d+", action.get("bounds")))
-            shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
-
-    def has_label(tree, key):
-        return any(n.get("package") == PACKAGE and n.get("text") in LABELS[key] for n in tree.iter("node"))
-
-    def reach_version(tree):
-        for _ in range(5):
-            if has_label(tree, "version"):
+    def activate(targets, remote_input=False):
+        visited = set()
+        for attempt in range(10):
+            view = tree()
+            node = button(view, targets)
+            if node is None and not tv:
+                scroll = next(
+                    (n for n in view.iter("node") if n.get("scrollable") == "true"),
+                    None,
+                )
+                assert scroll is not None, (targets, words(view))
+                x, y = center(scroll)
+                _, top, _, bottom = map(int, re.findall(r"\d+", scroll.get("bounds")))
+                delta = (bottom - top) // 3
+                if attempt >= 3:
+                    delta = -delta
+                shell(
+                    "input",
+                    "swipe",
+                    str(x),
+                    str(y + delta),
+                    str(x),
+                    str(y - delta),
+                    "300",
+                )
+                continue
+            assert node is not None, (targets, words(view))
+            if not remote_input:
+                x, y = center(node)
+                shell("input", "tap", str(x), str(y))
                 return
-            if tv:
-                shell("input", "keyevent", "KEYCODE_DPAD_DOWN")
-            else:
-                body = next(n for n in tree.iter("node") if n.get("scrollable") == "true")
-                left, top, right, bottom = map(int, re.findall(r"\d+", body.get("bounds")))
-                x, margin = (left + right) // 2, (bottom - top) // 6
-                shell("input", "swipe", str(x), str(bottom - margin), str(x), str(top + margin), "350")
-            tree = snapshot("system")
-        assert has_label(tree, "version"), "Device version unreachable in settings"
+            focus = next(
+                (n for n in view.iter("node") if n.get("focused") == "true"), None
+            )
+            assert focus is not None, "TV focus missing"
+            if focus.get("bounds") == node.get("bounds") or focus in node.iter("node"):
+                key(23)
+                return
+            x, y = center(focus)
+            tx, ty = center(node)
+            dx, dy = tx - x, ty - y
+            horizontal, vertical = (22 if dx > 0 else 21), (20 if dy > 0 else 19)
+            choices = (
+                [horizontal, vertical] if abs(dx) > abs(dy) else [vertical, horizontal]
+            )
+            move = next((k for k in choices if (x, y, k) not in visited), None)
+            assert move is not None, ("D-pad cannot reach", targets, words(focus))
+            visited.add((x, y, move))
+            key(move)
+        raise AssertionError(("Unreachable", targets))
 
-    tv = "feature:android.software.leanback" in shell("pm", "list", "features").splitlines()
-    category = "android.intent.category." + ("LEANBACK_LAUNCHER" if tv else "LAUNCHER")
+    def expect(label):
+        end = time.monotonic() + 18
+        while time.monotonic() < end:
+            view = tree()
+            if words(view).intersection(labels[label]):
+                return view
+        raise AssertionError(("Missing", label, words(view)))
+
+    def act(label, remote_input=False):
+        activate(labels[label], remote_input)
+
     try:
-        shell("input", "keyevent", "KEYCODE_WAKEUP")
-        resolved = shell("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
-                         "-c", category, "-p", PACKAGE).splitlines()[-1]
-        assert resolved.startswith(PACKAGE + "/"), "Launcher entry missing"
-        launch = shell("am", "start", "-S", "-W", "-a", "android.intent.action.MAIN", "-c", category, "-n", resolved)
+        key("KEYCODE_WAKEUP")
+        category = "android.intent.category." + (
+            "LEANBACK_LAUNCHER" if tv else "LAUNCHER"
+        )
+        resolved = shell(
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            category,
+            "-p",
+            PACKAGE,
+        ).splitlines()[-1]
+        assert resolved.startswith(PACKAGE + "/"), resolved
+        launch = shell(
+            "am",
+            "start",
+            "-S",
+            "-W",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            category,
+            "-n",
+            resolved,
+        )
         assert "Status: ok" in launch, launch
-        home = snapshot("settings")
-        text = {n.get("text") for n in home.iter("node")}
-        assert text.intersection(LABELS["unavailable"] + LABELS["offline"] + LABELS["ready"]), "No truthful home state"
-        if not tv:
-            # Enter touch mode at the non-interactive brand. KEYCODE_WAKEUP may leave keyboard focus visible.
-            brand = next(n for n in home.iter("node") if "Castora" in n.get("content-desc", ""))
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", brand.get("bounds")))
-            shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-            time.sleep(.3)
+        home = expect("guide")
+        states = (
+            "reception_ready",
+            "cast_off",
+            "cast_wait",
+            "cast_partial_dlna",
+            "cast_partial_air",
+            "cast_start",
+            "cast_failed",
+            "cast_denied",
+            "cast_busy",
+        )
+        assert words(home).intersection(set().union(*(labels[k] for k in states)))
         capture("home")
-        inline = bool(text.intersection(LABELS["step"]))
-        if not inline:
-            activate("guide", home)
-            guide = snapshot("step")
-            capture("guide")
-            activate("back", guide)
-            home = snapshot("settings")
-        if tv:
-            assert button(home, "guide").get("focused") == "true", "Guide origin lost"
-            shell("input", "keyevent", "KEYCODE_DPAD_RIGHT")
-            home = snapshot("settings")
-            capture("settings-focus")
-        activate("settings", home)
-        settings = snapshot("system")
-        button(settings, "system")
+        net_labels = set().union(
+            *(v for k, v in labels.items() if k.startswith("network_"))
+        )
+        activate(net_labels, tv)
+        foreground = shell("dumpsys", "activity", "activities")
+        assert any(
+            "settings" in l.lower()
+            and PACKAGE not in l
+            and "resumedactivity" in l.lower()
+            for l in foreground.splitlines()
+        ), "Network shortcut did not open system settings"
+        for _ in range(3):
+            system_view = tree()
+            if button(system_view, labels["settings"]) is not None:
+                break
+            assert any(
+                "settings" in n.get("package", "").lower()
+                for n in system_view.iter("node")
+            )
+            key(4)
+        expect("guide")
+        act("settings", tv)
+        panel = expect("cast_receiving")
+        switches = [n for n in panel.iter("node") if n.get("checkable") == "true"]
+        assert len(switches) == 1
+        assert any(re.search(r"(Version |软件版本 )\d", s) for s in words(panel))
+        assert not {
+            "Device model",
+            "设备型号",
+            "Android version",
+            "Android 版本",
+        }.intersection(words(panel))
         capture("settings")
-        button(settings, "dlna")
-        button(settings, "airplay")
+        if exercise_switch:
+            assert "1" in (
+                shell("getprop", "ro.kernel.qemu"),
+                shell("getprop", "ro.boot.qemu"),
+            )
+
+            def scope():
+                prefs = ET.fromstring(
+                    shell("run-as", PACKAGE, "cat", "shared_prefs/receiver.xml")
+                )
+                return tuple(
+                    any(n.get("name") == k and n.get("value") == "true" for n in prefs)
+                    for k in ("dlna", "airplay_video")
+                )
+
+            previous = scope()
+            try:
+                for on in (not any(previous), any(previous)):
+                    act("cast_receiving", tv)
+                    key(4)
+                    expect("reception_ready" if on else "cast_off")
+                    assert scope() == (on, on)
+                    capture("master-on" if on else "master-off")
+                    act("settings", tv)
+                    expect("cast_receiving")
+            finally:
+                if scope() != previous:
+                    restore_legacy_selection(serial, *previous)
+                    act("settings", tv)
+            print(
+                "PASS master switch, persisted choices, listening readiness and stopped state.",
+                flush=True,
+            )
+        key(4)
+        act("guide", tv)
+        guide = expect("guide_ios_1_title")
+        assert words(guide).intersection(labels["cast_localnet"])
+        act("cast_next", tv)
+        expect("guide_ios_2_title")
+        act("cast_next", tv)
+        picker = expect("guide_ios_3_title")
+        assert words(picker).intersection(
+            words(home) - set().union(*labels.values()) - {"Castora 映界"}
+        )
+        capture("guide")
+        act("cast_next", tv)
+        expect("guide_ios_4_title")
+        act("cast_mac")
+        expect("guide_mac_1_title")
+        act("cast_apps")
+        expect("guide_media_1_title")
+        act("cast_next")
+        expect("guide_media_2_title")
+        capture("guide-apps")
+        act("cast_faq")
+        act("guide_faq_5_question")
+        expect("guide_faq_5_answer")
+        capture("guide-faq")
+        key(4)
+        home = expect("guide")
         if tv:
-            assert button(settings, "back").get("focused") == "true", "Missing dialog focus"
-            for key in ("airplay", "dlna"):
-                for _ in range(4):
-                    if button(settings, key).get("focused") == "true":
-                        break
-                    shell("input", "keyevent", "KEYCODE_DPAD_UP")
-                    settings = snapshot(key)
-                assert button(settings, key).get("focused") == "true", f"Unreachable {key} toggle"
-        reach_version(settings)
-        shell("input", "keyevent", "KEYCODE_BACK")
-        home = snapshot("settings")
-        if tv:
-            assert button(home, "settings").get("focused") == "true", "Settings origin lost"
-            shell("input", "keyevent", "KEYCODE_DPAD_LEFT")
-            assert button(snapshot("guide"), "guide").get("focused") == "true"
-        print(f"PASS API {shell('getprop', 'ro.build.version.sdk')}, {shell('wm','size')}, "
-              f"{'TV remote' if tv else 'touch'}, {'inline guide' if inline else 'guide panel'}, settings and back")
+            assert button(home, labels["guide"]).get("focused") == "true", (
+                "Guide origin lost"
+            )
+        print(
+            f"PASS API {shell('getprop', 'ro.build.version.sdk')} {shell('wm', 'size')}, "
+            f"{'TV D-pad' if tv else 'touch'}: launcher, direct system network settings, master switch, "
+            "version, four illustrated steps, live device name, Mac, media apps, FAQ and return focus."
+        )
     finally:
-        try:
-            shell("rm", "-f", remote)
-        except (RuntimeError, subprocess.TimeoutExpired) as error:
-            print(f"Temporary hierarchy cleanup: {error}", file=sys.stderr)
+        shell("rm", "-f", remote)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--exercise-switch",
+        action="store_true",
+        help="Cycle the master switch on a dedicated emulator with LAN access granted",
+    )
     opts = parser.parse_args()
-    run(opts.serial, opts.screenshots)
+    run(opts.serial, opts.screenshots, opts.exercise_switch)

@@ -15,7 +15,7 @@ import sys
 import threading
 import uuid
 import xml.etree.ElementTree as ET
-from media_fixture import server, until
+from media_fixture import restore_legacy_selection, server, until
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native" / "tests"))
 from airplay_wire import records
@@ -51,7 +51,7 @@ def run(args, origin):
 
     def find(*labels):
         return next(
-            (n.attrib for n in nodes() if n.get("package") == PACKAGE and n.get("text") in labels),
+            (n.attrib for n in nodes() if n.get("package") == PACKAGE and (n.get("text") in labels or n.get("content-desc") in labels)),
             None,
         )
 
@@ -62,21 +62,9 @@ def run(args, origin):
     def tap(*labels):
         press(until(lambda: find(*labels)))
 
-    def toggle(enable, protocol="airplay_video", permission=None):
+    def toggle(enable, permission=None):
         tap("Settings", "设置")
-        if protocol == "dlna":
-            labels = (
-                ("Enable DLNA receiving", "开启 DLNA 接收")
-                if enable
-                else ("Turn off DLNA receiving", "关闭 DLNA 接收")
-            )
-        else:
-            labels = (
-                ("Enable AirPlay video links", "开启 AirPlay 视频链接接收")
-                if enable
-                else ("Turn off AirPlay video links", "关闭 AirPlay 视频链接接收")
-            )
-        tap(*labels)
+        tap("Cast receiving", "投屏接收")
         if permission:
             ids = (
                 ("permission_deny_button",)
@@ -98,7 +86,7 @@ def run(args, origin):
             button = until(system_button)
             capture("lan-permission")
             press(button)
-        until(lambda: enabled(protocol) == (enable and permission != "deny"))
+        until(lambda: (enabled() or enabled("dlna")) == (enable and permission != "deny"))
         shell("input", "keyevent", "4")
 
     def prefs():
@@ -141,19 +129,19 @@ def run(args, origin):
             assert "android.permission.ACCESS_LOCAL_NETWORK" in permissions
             assert "android.permission.ACCESS_LOCAL_NETWORK: granted=true" not in permissions
             toggle(True, permission="deny")
-            until(lambda: find("Not accepting sessions", "暂不接受投屏"))
+            until(lambda: find("Receiving is off", "投屏接收已关闭", "Local network permission needed", "需要局域网权限"))
             assert not enabled() and not enabled("dlna")
             toggle(True, permission="allow")
-            assert enabled() and not enabled("dlna")
+            assert enabled() and enabled("dlna")
             print(
-                "PASS system LAN permission denial and grant affect only the requested AirPlay receiver",
+                "PASS master switch starts neither receiver after denial and both only after LAN permission grant",
                 flush=True,
             )
-        elif not previous:
+        elif not previous or (args.coexist and not previous_dlna):
+            if previous or previous_dlna:
+                toggle(False)
             toggle(True)
-        if args.coexist and not previous_dlna:
-            toggle(True, "dlna")
-        until(lambda: find("Ready to receive", "等待投屏"))
+        until(lambda: find("Ready to receive", "等待投屏", "AirPlay video ready", "AirPlay 视频接收已就绪"))
         ip = re.search(r"\bsrc ([0-9.]+)", shell("ip", "-4", "route", "get", "10.0.2.2"))[1]
         uid = next(n.text for n in prefs() if n.get("name") == "uuid")
         identifier = uid.replace("-", "")
@@ -304,11 +292,11 @@ def run(args, origin):
             until(lambda: status().get("position", 0) > 0.5)
             try:
                 shell("svc", "wifi", "disable")
-                until(lambda: find("Network offline", "网络已断开", "Not accepting sessions", "暂不接受投屏"))
+                until(lambda: find("Waiting for a network", "等待局域网"))
                 capture("network-lost")
             finally:
                 shell("svc", "wifi", "enable")
-            until(lambda: find("Ready to receive", "等待投屏"), 55)
+            until(lambda: find("Ready to receive", "等待投屏", "AirPlay video ready", "AirPlay 视频接收已就绪"), 55)
             ip = re.search(r"\bsrc ([0-9.]+)", shell("ip", "-4", "route", "get", "10.0.2.2"))[1]
             assert connect() == name, "Receiver identity changed on Wi-Fi recovery"
             fresh = status()
@@ -363,13 +351,14 @@ def run(args, origin):
         kill(fixture, remote + ".media")
         if alias:
             shell("ip", "addr", "del", alias + "/32", "dev", "lo")
-        if (not previous and enabled()) or (args.coexist and not previous_dlna and enabled("dlna")):
-            shell("am", "force-stop", PACKAGE)
-            shell("am", "start", "-W", "-n", PACKAGE + "/app.castora.receiver.MainActivity")
-            if not previous and enabled():
-                toggle(False)
-            if args.coexist and not previous_dlna and enabled("dlna"):
-                toggle(False, "dlna")
+        if (enabled(), enabled("dlna")) != (previous, previous_dlna):
+            if previous != previous_dlna:
+                restore_legacy_selection(args.serial, previous_dlna, previous)
+            else:
+                shell("am", "force-stop", PACKAGE)
+                shell("am", "start", "-W", "-n", PACKAGE + "/app.castora.receiver.MainActivity")
+                toggle(previous)
+            assert (enabled(), enabled("dlna")) == (previous, previous_dlna)
         shell("rm", "-f", remote, remote + ".port", remote + ".media", remote + ".media.log", hierarchy)
 
 

@@ -18,7 +18,7 @@ from xml.sax.saxutils import escape
 PKG = "app.castora.receiver.debug"
 AV = "urn:schemas-upnp-org:service:AVTransport:1"
 
-from media_fixture import server, until
+from media_fixture import restore_legacy_selection, server, until
 
 def run(args, httpd):
     out=args.output;out.mkdir(parents=True,exist_ok=True)
@@ -38,7 +38,7 @@ def run(args, httpd):
             return []
         return [n for n in tree.iter("node") if n.get("package") == PKG]
     def find(*names):
-        return next((n.attrib for n in nodes() if n.get("text") in names),None)
+        return next((n.attrib for n in nodes() if (n.get("text") in names or n.get("content-desc") in names)),None)
     def tap(*names):
         n=until(lambda:find(*names))
         x,y,r,b=map(int,re.findall(r"\d+",n["bounds"]))
@@ -51,9 +51,9 @@ def run(args, httpd):
         shell("input","keyevent","KEYCODE_WAKEUP")
         shell("wm","dismiss-keyguard")
         shell("am","start","-W","-n",PKG+"/app.castora.receiver.MainActivity")
-    def toggle(on):
+    def toggle():
         tap("Settings","设置")
-        tap(*(("Enable DLNA receiving","开启 DLNA 接收") if on else ("Turn off DLNA receiving","关闭 DLNA 接收")))
+        tap("Cast receiving","投屏接收")
         shell("input","keyevent","4")
     def preference():
         data=shell("run-as",PKG,"cat","shared_prefs/receiver.xml")
@@ -62,11 +62,15 @@ def run(args, httpd):
     shell("am","force-stop",PKG)
     open_home()
     original=enabled()
+    previous_air=any(n.get("name")=="airplay_video" and n.get("value")=="true" for n in preference())
+    ready=("Ready to receive","等待投屏","DLNA ready","影音接收已就绪")
     alias=None
     proxy=None
     try:
-        if not original: toggle(True)
-        until(lambda:find("Ready to receive","等待投屏"))
+        if not original:
+            if previous_air: toggle()
+            toggle()
+        until(lambda:find(*ready))
         capture("ready")
         uid=next(n.text for n in preference() if n.get("name")=="uuid")
         route=shell("ip","-4","route","get","10.0.2.2")
@@ -120,13 +124,60 @@ def run(args, httpd):
                 action("Pause");until(lambda:state()=="PAUSED_PLAYBACK")
                 action("Seek",{"Unit":"REL_TIME","Target":"0:00:05"})
                 until(lambda:action("GetPositionInfo").findtext(".//RelTime")=="0:00:05")
-                capture(file.split(".")[0]+"-paused")
+                base=file.split(".")[0]
+                tv="feature:android.software.leanback" in shell("pm","list","features").splitlines()
+                def touch_surface():
+                    size=re.findall(r"(\d+)x(\d+)",shell("wm","size"))[-1]
+                    shell("input","tap",str(int(size[0])//2),str(int(size[1])//2))
+                def reveal():
+                    if tv: shell("input","keyevent","82")
+                    else:
+                        touch_surface()
+                        until(lambda:state()=="PLAYING")
+                        action("Pause")
+                        until(lambda:state()=="PAUSED_PLAYBACK")
+                reveal()
+                until(lambda:find("Playback position","播放进度"))
+                capture(base+"-paused")
+                if tv:
+                    shell("input","keyevent","21")
+                    until(lambda:action("GetPositionInfo").findtext(".//RelTime")=="0:00:00")
+                    until(lambda:any(n.get("text","").startswith("0:00 / ") for n in nodes()))
+                    shell("input","keyevent","22")
+                    until(lambda:action("GetPositionInfo").findtext(".//RelTime")=="0:00:05")
+                    def seconds(field):
+                        h,m,s=map(int,action("GetPositionInfo").findtext(".//"+field).split(":"))
+                        return h*3600+m*60+s
+                    if seconds("TrackDuration")>=13 and "--duration" in shell("input"):
+                        shell("input","keyevent","--duration","1100","22")
+                        until(lambda:seconds("RelTime")>10)
+                        action("Seek",{"Unit":"REL_TIME","Target":"0:00:05"})
+                if tv: shell("input","keyevent","20")
+                else: tap("More controls","更多控制")
+                until(lambda:find("End session","结束投屏"))
+                if tv: shell("input","keyevent","23")
+                else: touch_surface()
+                until(lambda:state()=="PLAYING")
+                touch_surface()
+                until(lambda:state()=="PAUSED_PLAYBACK")
+                until(lambda:find("End session","结束投屏"))
+                assert not find("More controls","更多控制"), "Playback toggle collapsed the expanded menu"
+                capture(base+"-expanded")
+                until(lambda:not find("End session","结束投屏"),23)
+                assert not find("Playback position","播放进度"), "Transport did not auto-hide"
+                reveal()
+                until(lambda:find("More controls","更多控制"))
+                assert not find("End session","结束投屏")
                 play();until(lambda:state()=="PLAYING")
             capture(file.split(".")[0]+"-playing")
             if file=="photo.png":
                 shell("input","keyevent","4")
                 until(lambda:find("End this casting session?","结束本次投屏？"))
                 capture("end-confirmation")
+                tap("Keep casting","继续投屏")
+                assert state()=="PLAYING", "Cancelling end must preserve the session"
+                shell("input","keyevent","4")
+                until(lambda:find("End this casting session?","结束本次投屏？"))
                 tap("End session","结束投屏")
                 until(lambda:state()=="NO_MEDIA_PRESENT")
             else: action("Stop")
@@ -136,7 +187,7 @@ def run(args, httpd):
         capture("load-error");action("Stop")
         for i in range(5):
             load("photo.png","image/png","Repeat");play();until(lambda:state()=="PLAYING");action("Stop")
-        until(lambda:find("Ready to receive","等待投屏"))
+        until(lambda:find(*ready))
         print("PASS source failure, local end, five repeat sessions and return to ready",flush=True)
         if args.sender_bridge:
             # An independent desktop control point reaches the LAN-bound app through a loopback-only ADB tunnel.
@@ -172,9 +223,12 @@ def run(args, httpd):
                 shell("rm","-f",binary,log)
     finally:
         try:
-            if not original and enabled():
+            if not original and (enabled() or previous_air):
+                shell("am","force-stop",PKG)
                 open_home()
-                if find("Settings","设置"): toggle(False)
+                if previous_air: restore_legacy_selection(args.serial,original,previous_air)
+                elif enabled(): toggle()
+                assert enabled()==original
         finally:
             if proxy and shell("readlink","/proc/"+proxy+"/exe")==remote: shell("kill",proxy)
             if alias: shell("ip","addr","del",alias+"/32","dev","lo")

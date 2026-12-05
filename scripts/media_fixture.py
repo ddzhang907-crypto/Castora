@@ -3,6 +3,8 @@
 import http.server
 import re
 import time
+import subprocess
+import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 
@@ -14,6 +16,28 @@ def until(check, seconds=22):
             return result
         time.sleep(0.18)
     raise AssertionError("Timed out waiting for " + getattr(check, "__name__", "state"))
+
+
+def restore_legacy_selection(serial, dlna, airplay):
+    """Restore a pre-master-switch opt-in on the dedicated debug emulator after exercising the real switch."""
+    adb = ["adb", "-s", serial]
+    def read(*args):
+        return subprocess.check_output(adb + list(args), timeout=20)
+    assert b"1" in (read("shell", "getprop", "ro.kernel.qemu").strip(),
+                     read("shell", "getprop", "ro.boot.qemu").strip())
+    package = "app.castora.receiver.debug"
+    read("shell", "am", "force-stop", package)
+    prefs = "shared_prefs/receiver.xml"
+    root = ET.fromstring(read("exec-out", "run-as", package, "cat", prefs))
+    for key, value in (("dlna", dlna), ("airplay_video", airplay)):
+        node = root.find(f"./boolean[@name='{key}']")
+        if node is None:
+            node = ET.SubElement(root, "boolean", name=key)
+        node.set("value", "true" if value else "false")
+    write = f"run-as {package} sh -c 'cat > {prefs}.cast-test && mv {prefs}.cast-test {prefs}'"
+    subprocess.run(adb + ["shell", "-T", write], input=ET.tostring(root, encoding="utf-8"),
+                   timeout=20, check=True)
+    read("shell", "am", "start", "-W", "-n", package + "/app.castora.receiver.MainActivity")
 
 
 def server(folder, *, host="127.0.0.1", peer=None):

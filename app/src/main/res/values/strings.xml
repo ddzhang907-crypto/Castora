@@ -1,22 +1,9 @@
 <resources>
     <string name="app_name">Castora</string>
-    <string name="reception_unavailable">Receiver unavailable</string>
     <string name="reception_ready">Ready to receive</string>
-    <string name="reception_inactive">Not accepting sessions</string>
-    <string name="reception_connecting">Session connecting</string>
-    <string name="reception_active">Session active</string>
-    <string name="offline_connect">Connect this device to a network in Settings.</string>
-    <string name="unavailable_explanation">Receiving is unavailable on this device.</string>
-    <string name="device_name">Device name</string>
-    <string name="device_model">Device model</string>
-    <string name="device_unknown">Device name unavailable</string>
-    <string name="model_unknown">Model unavailable</string>
-    <string name="android_version">Android version</string>
-    <string name="app_version">Castora version</string>
     <string name="back">Back</string>
     <string name="guide">Casting guide</string>
     <string name="settings">Settings</string>
-    <string name="network_label">Current network</string>
     <string name="network_unknown">Network unknown</string>
     <string name="network_offline">Network offline</string>
     <string name="network_wifi">Wi-Fi connected</string>
@@ -26,26 +13,9 @@
     <string name="network_vpn">VPN connected</string>
     <string name="network_other">Network connected</string>
     <string name="session_help">The sender has selected this screen.</string>
-    <string name="network_settings">Network settings</string>
     <string name="network_settings_unavailable">System settings could not be opened on this device.</string>
-    <string name="guide_network_title">Check the network</string>
-    <string name="guide_network_body">Connect both devices to the same local network, or connect the sender to this device’s Wi-Fi hotspot.</string>
-    <string name="guide_source_title">Check the sending device</string>
-    <string name="guide_source_body">Casting requires a compatible app or a supported system feature. Available options vary by device.</string>
-    <string name="guide_receiver_title">Check receiver support</string>
-    <string name="guide_receiver_body">In Settings, enable DLNA or AirPlay video links. Select this screen from a compatible media app. You can end playback here.</string>
-    <string name="ready_help">Choose this screen in a compatible media app on the same network.</string>
-    <string name="hotspot_ready_help">Connect to this hotspot, then choose this screen in a compatible media app.</string>
-    <string name="air_enable">Enable AirPlay video links</string>
-    <string name="air_disable">Turn off AirPlay video links</string>
-    <string name="air_scope">Receives video links from compatible apps. System screen mirroring is unavailable.</string>
-    <string name="inactive_help">Enable receiving in Settings on a trusted Wi-Fi or Ethernet network.</string>
-    <string name="dlna_enable">Enable DLNA receiving</string>
-    <string name="dlna_disable">Turn off DLNA receiving</string>
     <string name="lan_denied">Allow local network access to receive media.</string>
     <string name="play_music">Music</string>
-    <string name="play_photo">Photo</string>
-    <string name="play_video">Video</string>
     <string name="play_failure">Cannot play this item. Check the source, format and network.</string>
     <string name="play_network_failure">Connection interrupted. Check the network and retry.</string>
     <string name="play_source_failure">This media is unavailable. Select it again on the sender.</string>
@@ -59,7 +29,4 @@
     <string name="play_end">End session</string>
     <string name="play_resume">Play</string>
     <string name="play_pause">Pause</string>
-    <string name="play_retry">Retry</string>
-    <string name="play_rewind">−10 s</string>
-    <string name="play_forward">+10 s</string>
 </resources>

@@ -28,7 +28,8 @@ import kotlin.math.max
 enum class MediaFailure { Network, Format, Source, Playback }
 private class ImageFailure(val reason: MediaFailure) : IOException()
 data class Presentation(val id: SessionId, val media: UrlMedia, val image: Bitmap? = null,
-                        val aspect: Float = 16f/9, val firstFrame: Boolean = false, val failure: MediaFailure? = null)
+                        val aspect: Float = 16f/9, val firstFrame: Boolean = false, val failure: MediaFailure? = null,
+                        val artwork: Bitmap? = null)
 
 /** Android main thread owns the player and surface binding. A window can detach without ending its lease. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -43,6 +44,7 @@ class PlaybackController(context: Context) {
     private var work: CoroutineScope? = null
     private var client: OkHttpClient? = null
     private var imageTask: Job? = null
+    private var artworkTask: Job? = null
     private var imageReady = false
     private var wantsPlay = false
     private var volume = 100
@@ -90,6 +92,7 @@ class PlaybackController(context: Context) {
     fun detach(view: SurfaceView) { if (surface === view) { exo?.clearVideoSurfaceView(view); surface = null } }
 
     private fun release() {
+        artworkTask = null // The session scope below owns and cancels its decode.
         current.value = null
         work?.cancel(); work = null
         imageTask = null; imageReady = false; wantsPlay = false
@@ -116,6 +119,41 @@ class PlaybackController(context: Context) {
         player.volume = gain()
         surface?.let(player::setVideoSurfaceView)
         player.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(metadata: MediaMetadata) {
+                if (media.kind != ContentKind.Audio || current.value?.id != id) return
+                artworkTask?.cancel()
+                val title =
+                    media.title.ifBlank { metadata.title?.toString().orEmpty().take(256) }
+                val artist =
+                    media.artist.ifBlank { metadata.artist?.toString().orEmpty().take(256) }
+                current.update {
+                    it?.copy(media = media.copy(title = title, artist = artist), artwork = null)
+                }
+                val data = metadata.artworkData ?: return
+                if (data.size > 2 * 1024 * 1024) return
+                artworkTask =
+                    work?.launch {
+                        val cover =
+                            withContext(Dispatchers.Default) {
+                                val bounds =
+                                    BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                                if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192)
+                                    return@withContext null
+                                var sample = 1
+                                while (
+                                    maxOf(bounds.outWidth, bounds.outHeight) / sample > 512
+                                ) sample *= 2
+                                BitmapFactory.decodeByteArray(
+                                    data,
+                                    0,
+                                    data.size,
+                                    BitmapFactory.Options().apply { inSampleSize = sample },
+                                )
+                            }
+                        current.update { if (it?.id == id) it.copy(artwork = cover) else it }
+                    }
+            }
             override fun onEvents(player: Player, events: Player.Events) { if (current.value?.id == id) sample(player) }
             override fun onPlayerError(error: PlaybackException) {
                 if (current.value?.id != id) return

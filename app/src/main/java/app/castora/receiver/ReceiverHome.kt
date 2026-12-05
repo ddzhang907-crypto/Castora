@@ -1,229 +1,383 @@
 package app.castora.receiver
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.castora.core.DeviceIdentity
-import app.castora.core.Reception
+import app.castora.core.*
 import app.castora.receiver.design.*
+
+internal enum class HomeStatus(val label: Int, val hint: Int) {
+    Off(R.string.cast_off, R.string.cast_off_help),
+    Permission(R.string.cast_denied, R.string.cast_denied_help),
+    Network(R.string.cast_wait, R.string.cast_network_help),
+    Starting(R.string.cast_start, R.string.cast_start_help),
+    Failed(R.string.cast_failed, R.string.cast_failed_help),
+    Dlna(R.string.cast_partial_dlna, R.string.cast_dlna_only),
+    Air(R.string.cast_partial_air, R.string.cast_air_only),
+    Ready(R.string.reception_ready, R.string.cast_ready_help),
+    Busy(R.string.cast_busy, R.string.session_help),
+}
+
+internal fun homeStatus(
+    selected: Set<CastProtocol>,
+    permitted: Boolean,
+    lan: Boolean,
+    reception: Reception,
+    protocols: Map<CastProtocol, ListenerState>,
+): HomeStatus {
+    if (!permitted) return HomeStatus.Permission
+    if (selected.isEmpty()) return HomeStatus.Off
+    if (!lan) return HomeStatus.Network
+    if (reception == Reception.Active || reception == Reception.Connecting) return HomeStatus.Busy
+    val ready = selected.filter { protocols[it] == ListenerState.Listening }
+    return when {
+        ready.size == 2 && reception == Reception.Ready -> HomeStatus.Ready
+        ready.size == 1 ->
+            if (ready.single() == CastProtocol.Dlna) HomeStatus.Dlna else HomeStatus.Air
+        selected.all { protocols[it] == ListenerState.Failed } -> HomeStatus.Failed
+        else -> HomeStatus.Starting
+    }
+}
 
 @Composable
 internal fun ReceiverHome(
-    device: DeviceIdentity, reception: Reception, network: NetworkLink, television: Boolean, page: HomePage,
-    open: (HomePage) -> Unit, openNetworkSettings: () -> Boolean, airEnabled: Boolean, toggleAir: () -> Unit,
-    enabled: Boolean, toggle: () -> Unit,
+    name: String,
+    status: HomeStatus,
+    network: NetworkLink,
+    tv: Boolean,
+    page: HomePage,
+    open: (HomePage) -> Unit,
+    openNetwork: () -> Unit,
+    checked: Boolean,
+    toggle: () -> Unit,
 ) {
+    var origin by rememberSaveable { mutableStateOf("guide") }
+    val alternateFocus = remember { FocusRequester() }
     val guide = remember { FocusRequester() }
     val settings = remember { FocusRequester() }
-    var origin by rememberSaveable { mutableStateOf(HomePage.Guide) }
-    val navigate: (HomePage) -> Unit = { destination -> origin = destination; open(destination) }
-    val activeWindow = LocalWindowInfo.current.isWindowFocused
-    val inputMode = LocalInputModeManager.current
-    LaunchedEffect(page, television, activeWindow) {
-        if (television && page == HomePage.Home && activeWindow) {
-            inputMode.requestInputMode(InputMode.Keyboard)
-            withFrameNanos { }
-            (if (origin == HomePage.Settings) settings else guide).requestFocus()
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-        val behindPanel = television && page != HomePage.Home
-        BoxWithConstraints(Modifier.fillMaxSize().background(Passage.background).safeDrawingPadding()
-            .then(if (behindPanel) Modifier.clearAndSetSemantics {} else Modifier)) {
-            val name = device.deviceName ?: stringResource(R.string.device_unknown)
-            val wideTouch = !television && maxWidth >= 680.dp && maxWidth > maxHeight
-            when {
-                television -> {
-                    val reading = rememberScrollState()
-                    val margin = maxWidth * .058f
-                    val ratio = minOf(maxWidth.value / 960, maxHeight.value / 540).coerceIn(.78f, 1.45f)
-                    val guideWidth = tvActionWidth(stringResource(R.string.guide), 190.dp * ratio).coerceAtMost(maxWidth * .47f)
-                    val settingsWidth = tvActionWidth(stringResource(R.string.settings), 145.dp * ratio).coerceAtMost(maxWidth * .38f)
-                    PassageArtwork(Modifier.align(Alignment.TopEnd).fillMaxWidth(.615f).fillMaxHeight(.83f))
-                    Column(Modifier.fillMaxSize().remoteScroll(reading).padding(horizontal = margin, vertical = maxHeight * .065f)) {
-                        BrandSignature(182.dp * ratio)
-                        Box(Modifier.weight(1f).fillMaxWidth(.455f), contentAlignment = Alignment.CenterStart) {
-                            Column(Modifier.verticalScroll(reading).padding(vertical = 8.dp)) {
-                                Identity(reception, name, network, television = true, scale = ratio)
+    val net = remember { FocusRequester() }
+    val back = { open(HomePage.Home) }
+    BackHandler(page != HomePage.Home, onBack = back)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = maxWidth
+        val height = maxHeight
+        val wide = width > height
+        val scaledWidth = width / LocalDensity.current.fontScale
+        val wideType = height < 380.dp && LocalDensity.current.fontScale >= 1.3f
+        val gutter =
+            if (wide && width >= 730.dp) width * .056f else if (width < 480.dp) 21.dp else 28.dp
+        Column(
+            Modifier.fillMaxSize()
+                .then(
+                    if (page == HomePage.Home)
+                        Modifier.background(
+                            Brush.linearGradient(listOf(Color(0xFFFAF9F6), Color(0xFFEAF0F6)))
+                        )
+                    else Modifier
+                )
+                .padding(horizontal = gutter)
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = if (height < 360.dp) 6.dp else 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Brand()
+                if (page == HomePage.Home)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (wide)
+                            NetworkPill(
+                                network,
+                                {
+                                    origin = "network"
+                                    openNetwork()
+                                },
+                                Modifier.focusRequester(net),
+                                tv,
+                            )
+                        Pill(
+                            stringResource(R.string.settings),
+                            {
+                                origin = "settings"
+                                open(HomePage.Settings)
+                            },
+                            Modifier.focusRequester(settings),
+                            icon = R.drawable.cast_settings,
+                            iconOnly =
+                                (!wide && scaledWidth < 520.dp) || (wide && scaledWidth < 660.dp),
+                            small = true,
+                            tv = tv,
+                        )
+                    }
+                else
+                    Pill(
+                        stringResource(R.string.back),
+                        back,
+                        icon = R.drawable.cast_left,
+                        small = true,
+                        tv = tv,
+                    )
+            }
+            when (page) {
+                HomePage.Settings -> ReceiverSettings(status, checked, toggle, tv)
+                HomePage.Guide -> CastingGuide(name, tv, back)
+                HomePage.Home -> {
+                    val connect = {
+                        origin = "network"
+                        openNetwork()
+                    }
+                    val actions: @Composable (Modifier) -> Unit = { mod ->
+                        val target =
+                            when (status) {
+                                HomeStatus.Off,
+                                HomeStatus.Failed,
+                                HomeStatus.Permission -> HomePage.Settings
+                                HomeStatus.Network -> null
+                                else -> HomePage.Guide
                             }
-                        }
-                        HorizontalDivider(color = Passage.line)
-                        Spacer(Modifier.height(16.dp * ratio))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            PassageButton(stringResource(R.string.guide), R.drawable.passage_guide,
-                                { navigate(HomePage.Guide) }, Modifier.width(guideWidth).focusRequester(guide)
-                                    .focusProperties { canFocus = !behindPanel },
-                                television = true)
-                            PassageButton(stringResource(R.string.settings), R.drawable.passage_settings,
-                                { navigate(HomePage.Settings) }, Modifier.width(settingsWidth).focusRequester(settings)
-                                    .focusProperties { canFocus = !behindPanel },
-                                television = true)
+                        val label =
+                            when (target) {
+                                HomePage.Settings -> R.string.settings
+                                null -> R.string.cast_check_network
+                                else -> R.string.guide
+                            }
+                        FlowRow(
+                            mod,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Pill(
+                                stringResource(label),
+                                {
+                                    origin = "guide"
+                                    if (target == null) openNetwork() else open(target)
+                                },
+                                Modifier.focusRequester(guide)
+                                    .then(
+                                        if (!wide && target == HomePage.Guide)
+                                            Modifier.fillMaxWidth()
+                                        else Modifier
+                                    ),
+                                PillTone.Primary,
+                                tail = R.drawable.cast_arrow,
+                                tv = tv,
+                            )
+                            if (target != HomePage.Guide)
+                                Pill(
+                                    stringResource(R.string.guide),
+                                    {
+                                        origin = "alternate"
+                                        open(HomePage.Guide)
+                                    },
+                                    tv = tv,
+                                    modifier = Modifier.focusRequester(alternateFocus),
+                                )
                         }
                     }
-                }
-                wideTouch -> {
-                    val gutter = (maxWidth * .036f).coerceIn(24.dp, 54.dp)
-                    val spacious = maxWidth >= 980.dp && maxHeight >= 510.dp
-                    Column(Modifier.fillMaxSize().padding(horizontal = gutter, vertical = 20.dp)) {
-                        BrandSignature(if (spacious) 176.dp else 158.dp)
-                        Spacer(Modifier.height(24.dp))
-                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                            val shape = RoundedCornerShape(14.dp)
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clip(shape)
-                                .border(1.dp, Passage.line.copy(alpha = .52f), shape)) {
-                                val cardHeight = maxHeight
-                                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                                    .heightIn(min = cardHeight).padding(bottom = if (spacious) 30.dp else 18.dp)) {
-                                    PassageArtwork(Modifier.fillMaxWidth().height(cardHeight * .60f), closeCrop = true)
-                                    Spacer(Modifier.weight(1f))
-                                    Column(Modifier.padding(horizontal = if (spacious) 30.dp else 18.dp)) {
-                                        Identity(reception, name, network, compact = !spacious,
-                                            showExplanation = false, scale = if (spacious) 1.22f else 1f)
+                    if (wide) {
+                        Row(
+                            Modifier.fillMaxSize()
+                                .padding(bottom = if (height < 360.dp) 8.dp else 30.dp),
+                            horizontalArrangement = Arrangement.spacedBy(13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (height < 380.dp) {
+                                Column(
+                                    Modifier.weight(if (wideType) 1.26f else .87f)
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Column(
+                                        Modifier.weight(1f, fill = false)
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        HomeIdentity(name, status, network, 27, compact = true)
                                     }
+                                    actions(Modifier.padding(4.dp))
+                                }
+                            } else {
+                                Column(
+                                    Modifier.weight(.87f)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    HomeIdentity(
+                                        name,
+                                        status,
+                                        network,
+                                        if (width >= 730.dp) 55 else 36,
+                                    )
+                                    Spacer(Modifier.height(19.dp))
+                                    actions(Modifier.padding(4.dp))
                                 }
                             }
-                            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp)) {
-                                GuideContents(television = false, spacious = spacious)
-                                Spacer(Modifier.height(15.dp))
-                                PassageButton(stringResource(R.string.settings), R.drawable.passage_settings,
-                                    { navigate(HomePage.Settings) }, Modifier.widthIn(max = 240.dp).fillMaxWidth())
+                            ReceiverArtwork(
+                                Modifier.weight(if (wideType) .74f else 1.13f).fillMaxHeight()
+                            )
+                        }
+                    } else {
+                        val compact = height.value / LocalDensity.current.fontScale < 660
+                        Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+                            Column(
+                                Modifier.weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = if (compact) 10.dp else 24.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
+                            ) {
+                                HomeIdentity(
+                                    name,
+                                    status,
+                                    network,
+                                    if (width >= 600.dp) 52 else if (compact) 35 else 42,
+                                )
+                                NetworkPill(network, connect, Modifier.focusRequester(net), tv)
+                                ReceiverArtwork(
+                                    Modifier.align(Alignment.CenterHorizontally)
+                                        .widthIn(max = 520.dp)
+                                        .fillMaxWidth()
+                                        .height(
+                                            (height * if (compact) .25f else .34f).coerceIn(
+                                                108.dp,
+                                                316.dp,
+                                            )
+                                        )
+                                )
                             }
+                            actions(Modifier.fillMaxWidth().padding(4.dp))
                         }
                     }
-                }
-                maxWidth > maxHeight && maxWidth >= 480.dp -> {
-                    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp)) {
-                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Column(Modifier.weight(.82f).fillMaxHeight()) {
-                                BrandSignature(128.dp)
-                                PassageArtwork(Modifier.weight(1f).fillMaxWidth(), closeCrop = true)
-                            }
-                            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(4.dp)) {
-                                Identity(reception, name, network, compact = true)
-                            }
+                    val initial =
+                        when (origin) {
+                            "network" -> net
+                            "settings" -> settings
+                            "alternate" ->
+                                if (
+                                    status in
+                                        setOf(
+                                            HomeStatus.Off,
+                                            HomeStatus.Failed,
+                                            HomeStatus.Permission,
+                                            HomeStatus.Network,
+                                        )
+                                )
+                                    alternateFocus
+                                else guide
+                            else -> guide
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(Passage.gap)) {
-                            PassageButton(stringResource(R.string.guide), R.drawable.passage_guide,
-                                { navigate(HomePage.Guide) }, Modifier.weight(1.2f), primary = true)
-                            PassageButton(stringResource(R.string.settings), R.drawable.passage_settings,
-                                { navigate(HomePage.Settings) }, Modifier.weight(1f))
-                        }
-                    }
-                }
-                else -> {
-                    val gutter = if (maxWidth >= 600.dp) 40.dp else 24.dp
-                    val compact = maxWidth < 600.dp
-                    val artHeight = (maxHeight * if (maxHeight < 650.dp) .225f else .28f).coerceIn(86.dp, 284.dp)
-                    val pinActions = maxHeight.value / LocalDensity.current.fontScale >= 335
-                    Column(Modifier.fillMaxSize().padding(horizontal = gutter, vertical = 12.dp)
-                        .then(if (pinActions) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
-                        Column(if (pinActions) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier) {
-                            BrandSignature(144.dp)
-                            Spacer(Modifier.height(8.dp))
-                            PassageArtwork(Modifier.fillMaxWidth().height(artHeight), closeCrop = true)
-                            Spacer(Modifier.height(6.dp))
-                            Identity(reception, name, network, compact = compact)
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        TouchActions(navigate)
-                    }
+                    FocusOn(initial, tv)
                 }
             }
         }
-        if (page != HomePage.Home) {
-            ReceiverPanel(page, device, network, television, { open(HomePage.Home) }, openNetworkSettings, enabled, toggle, airEnabled, toggleAir)
-        }
     }
 }
 
 @Composable
-private fun TouchActions(navigate: (HomePage) -> Unit) {
-    PassageButton(stringResource(R.string.guide), R.drawable.passage_guide, { navigate(HomePage.Guide) },
-        Modifier.fillMaxWidth(), primary = true)
-    Spacer(Modifier.height(Passage.gap))
-    PassageButton(stringResource(R.string.settings), R.drawable.passage_settings, { navigate(HomePage.Settings) },
-        Modifier.fillMaxWidth())
+private fun NetworkPill(network: NetworkLink, open: () -> Unit, modifier: Modifier, tv: Boolean) {
+    val icon =
+        when (network) {
+            NetworkLink.Wifi -> R.drawable.cast_wifi
+            NetworkLink.Hotspot -> R.drawable.cast_hotspot
+            NetworkLink.Ethernet -> R.drawable.cast_ethernet
+            NetworkLink.Offline -> R.drawable.cast_offline
+            else -> R.drawable.cast_link
+        }
+    Pill(
+        stringResource(network.label),
+        open,
+        modifier,
+        PillTone.Quiet,
+        icon,
+        R.drawable.cast_open,
+        small = true,
+        tv = tv,
+    )
 }
 
 @Composable
-private fun Identity(
-    reception: Reception, name: String, network: NetworkLink, television: Boolean = false,
-    compact: Boolean = false, showExplanation: Boolean = true, scale: Float = 1f,
+private fun HomeIdentity(
+    name: String,
+    status: HomeStatus,
+    network: NetworkLink,
+    title: Int,
+    compact: Boolean = false,
 ) {
-    val offline = network == NetworkLink.Offline
-    val stateLabel = if (offline) R.string.network_offline else when (reception) {
-        Reception.Unavailable -> R.string.reception_unavailable
-        Reception.Inactive -> R.string.reception_inactive
-        Reception.Ready -> R.string.reception_ready
-        Reception.Connecting -> R.string.reception_connecting
-        Reception.Active -> R.string.reception_active
-    }
-    val tint = if (offline) Passage.warning else Passage.accent
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glyph(R.drawable.passage_screen, if (television) 21.dp else 18.dp, tint)
-        Text(name, color = tint, style = Passage.text((if (television) 19f else 16f) * scale, true),
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-    Spacer(Modifier.height(if (television) 8.dp else 6.dp))
-    val titleSize = (if (television) 51f else if (compact) 39f else 46f) * scale
-    Text(stringResource(stateLabel), Modifier.semantics { heading() }, color = Passage.ink,
-        style = Passage.title.copy(fontSize = titleSize.sp, lineHeight = (titleSize * 1.14f).sp))
-    if (!offline) {
-        Spacer(Modifier.height(if (television) 9.dp else 8.dp))
-        NetworkLine(network, (if (television) 18f else 16f) * scale)
-    }
-    if (showExplanation) {
-        Spacer(Modifier.height(if (television) 15.dp else 14.dp))
-        val message = when {
-            network == NetworkLink.Hotspot && reception == Reception.Ready -> R.string.hotspot_ready_help
-            !offline && reception == Reception.Ready -> R.string.ready_help
-            !offline && reception == Reception.Inactive -> R.string.inactive_help
-            !offline && reception == Reception.Unavailable -> R.string.unavailable_explanation
-            !offline -> R.string.session_help
-            else -> R.string.offline_connect
+    val color =
+        when (status) {
+            HomeStatus.Off -> Castora.secondary
+            HomeStatus.Failed,
+            HomeStatus.Network,
+            HomeStatus.Permission,
+            HomeStatus.Dlna,
+            HomeStatus.Air -> Castora.warning
+            else -> Castora.blue
         }
-        Text(stringResource(message),
-            color = Passage.secondary, style = Passage.text(if (television) 19f * scale else 17f, leading = 1.45f))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(8.dp)
+                .then(
+                    if (status == HomeStatus.Off) Modifier.border(1.5.dp, color, CircleShape)
+                    else Modifier.background(color, CircleShape)
+                )
+        )
+        Text(stringResource(status.label), style = Castora.text(16, true), color = color)
     }
-}
-
-@Composable
-internal fun NetworkLine(network: NetworkLink, size: Float) {
-    val icon = when (network) {
-        NetworkLink.Offline -> R.drawable.passage_offline
-        NetworkLink.Wifi, NetworkLink.Hotspot -> R.drawable.passage_wifi
-        NetworkLink.Ethernet -> R.drawable.passage_ethernet
-        NetworkLink.Cellular -> R.drawable.passage_mobile
-        NetworkLink.Vpn -> R.drawable.passage_vpn
-        NetworkLink.Other, NetworkLink.Unknown -> R.drawable.passage_link
+    Spacer(Modifier.height(7.dp))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measure = rememberTextMeasurer()
+        val available = constraints.maxWidth
+        val style = Castora.text(title, true, 1.12f)
+        val size =
+            remember(name, available, style, measure) {
+                val longest =
+                    name
+                        .split(' ')
+                        .maxOf { measure.measure(it, style, softWrap = false).size.width }
+                        .coerceAtLeast(1)
+                (title * (available.toFloat() / longest).coerceIn(.65f, 1f)).toInt()
+            }
+        Text(
+            name,
+            Modifier.semantics { heading() },
+            style = Castora.text(size, true, 1.12f),
+            color = Castora.ink,
+        )
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glyph(icon, size.dp + 2.dp, Passage.secondary)
-        Text(stringResource(network.label), color = Passage.secondary, style = Passage.text(size))
-    }
+    Spacer(Modifier.height(if (compact) 5.dp else 12.dp))
+    val hint =
+        if (status == HomeStatus.Ready)
+            when {
+                compact -> stringResource(R.string.cast_ready_compact)
+                name.length > 22 -> stringResource(R.string.cast_ready_long)
+                network == NetworkLink.Hotspot -> stringResource(R.string.cast_hotspot_help, name)
+                else -> stringResource(status.hint, name)
+            }
+        else stringResource(status.hint)
+    Text(
+        hint,
+        style = Castora.text(if (compact) 14 else 17, leading = if (compact) 1.36f else 1.52f),
+        color = Castora.secondary,
+    )
 }

@@ -4,3 +4,5 @@ gradle/wrapper/gradle-wrapper.jar binary
 # Keep the vendored, checksum-pinned upstream bytes including their original indentation.
 native/third_party/tinyxml2/tinyxml2.* -text whitespace=-trailing-space,-space-before-tab
 native/third_party/tinyxml2/LICENSE.txt -text
+# Preserve the approved prototype's original bytes, including mixed line endings.
+docs/design/T005-UI-R1/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
