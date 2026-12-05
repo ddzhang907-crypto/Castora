@@ -205,8 +205,13 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
         return {};
     if ((r.method == "SET_PARAMETER" || r.method == "GET_PARAMETER") && tracks_.audio())
         return music_.parameters(r, tracks_.rate());
-    if (r.method == "RECORD")
+    if (r.method == "RECORD") {
+        // A paired URL sender can start the control/timing session before POST /play.
+        // The URL admission or a live track owns starting the renderer.
+        if (!tracks_.any() && eventKeys_.active())
+            return {};
         return {tracks_.start(live)};
+    }
     if (r.method == "FLUSH" && tracks_.any()) {
         tracks_.flush(live);
         return {};

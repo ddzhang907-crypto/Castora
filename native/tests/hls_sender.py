@@ -125,6 +125,9 @@ def exercise(host, port, files, serial, screenshot):
                 assert ended.wait(13), (
                     "sender did not receive the real end-of-item event"
                 )
+                request("/rate?value=1", method="POST")
+                assert request("/getProperty?enableTrack") is None
+                assert request("/playback-info").get("readyToPlay") is False, "late rate restarted the completed intro"
                 request(
                     "/action",
                     {
@@ -175,13 +178,14 @@ def exercise(host, port, files, serial, screenshot):
                 )
             finally:
                 stopping.set()
-                request(
+                removed = request(
                     "/action",
                     {
                         "type": "playlistRemove",
                         "params": {"item": {"uuid": "owned-main"}},
                     },
                 )
+                assert removed == {"errorCode": 0}, removed
                 reverse.shutdown(socket.SHUT_RDWR)
                 task.result(timeout=6)
 

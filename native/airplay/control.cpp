@@ -325,6 +325,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
         const bool write = path == "/setProperty";
         if (write ? r.method != "PUT" : (r.method != "GET" && r.method != "POST"))
             return {405};
+        if (!write && query == "enableTrack")
+            return {};
         if (!write && (query == "playbackAccessLog" || query == "playbackErrorLog"))
             return info(key("errorCode", integer(0)));
         auto answer = V::dict({{"errorCode", V::num(0)}});
@@ -410,7 +412,10 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
                 Request next = r;
                 next.path = type == "playlistInsert" ? "/play" : "/stop";
                 next.body = type == "playlistInsert" ? plist::encode(*item) : "";
-                return serve(next, peer, b, resources);
+                auto result = serve(next, peer, b, resources);
+                if (result.code == 200 && type == "playlistRemove")
+                    return info(key("errorCode", integer(0)));
+                return result;
             }
             return {501};
         } catch (const plist::Invalid &) {
@@ -475,6 +480,8 @@ Reply Control::serve(const Request &r, const std::string &peer, media::Backend &
         auto n = query.rfind("value=", 0) == 0 ? decimal(query.substr(6)) : std::nullopt;
         if (!n || (*n != 0 && *n != 1))
             return {400};
+        if (*n == 1 && itemEnded_ && virtual_url(uri_) && !item_.empty())
+            return {}; // Delayed rate updates belong to the finished item until the sender replaces it.
         auto c = b.command({*n ? Action::Play : Action::Pause});
         return {c ? c : 200};
     }
