@@ -3,6 +3,7 @@ param(
     [ValidateSet('L1','L2','L3','L4')][string]$Level,
     [ValidateSet('app','cast-core','cast-media','protocol-dlna','protocol-airplay','protocol-xcast','protocol-webcast','playback-realtime','playback-webrtc','sender-android','xcast-wire','webcast-api','sender-domain')][string[]]$Module,
     [ValidateNotNullOrEmpty()][string]$Tests,
+    [ValidateSet('Standard','System')][string]$Variant = 'Standard',
     [switch]$Fresh
 )
 $ErrorActionPreference = 'Stop'
@@ -16,7 +17,7 @@ if (!$Level) {
 if ($Level -eq 'L4' -and ($Module -or $Tests)) { throw 'L4 always runs the complete gate. Omit -Module and -Tests.' }
 if (!$Module) { $Module = @('app') }
 $Module = @($Module | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
-$unitTasks = @{ app = 'testDebugUnitTest'; 'cast-core' = 'test'; 'cast-media' = 'testDebugUnitTest' }
+$unitTasks = @{ app = "test${Variant}DebugUnitTest"; 'cast-core' = 'test'; 'cast-media' = 'testDebugUnitTest' }
 $modulePaths = @{}
 foreach ($moduleScript in (Get-Item "$root/modules/*/*/build.gradle.kts","$root/modules/protocols/*/*/build.gradle.kts")) {
     $name = $moduleScript.Directory.Name
@@ -64,13 +65,16 @@ try {
     if ($Level -eq 'L4') {
         & $native
         $tasks = @('assembleDebug', 'testDebugUnitTest', 'lintDebug', ':cast-core:test')
+        foreach ($flavor in 'Standard','System') {
+            $tasks += @(":app:assemble${flavor}Debug", ":app:test${flavor}DebugUnitTest", ":app:lint${flavor}Debug")
+        }
         $reports = @($unitTasks.Keys)
         $tasks += @($reports | Where-Object { $unitTasks[$_] -eq 'test' -and $_ -ne 'cast-core' } | ForEach-Object { ":${_}:test" })
         $checkApk = $true
     } else {
         $protocols = @()
         foreach ($name in $Module) {
-            $assemble = if ($unitTasks[$name] -eq 'test') { 'assemble' } else { 'assembleDebug' }
+            $assemble = if ($name -eq 'app') { "assemble${Variant}Debug" } elseif ($unitTasks[$name] -eq 'test') { 'assemble' } else { 'assembleDebug' }
             if ($Level -eq 'L1') {
                 $tasks += ":${name}:$assemble"
                 continue
@@ -82,30 +86,40 @@ try {
                 $protocols += $name.Substring('protocol-'.Length)
                 $tasks += ":${name}:$assemble"
             }
-            if ($Level -eq 'L3' -and $unitTasks[$name] -ne 'test') { $tasks += ":${name}:lintDebug" }
+            if ($Level -eq 'L3' -and $unitTasks[$name] -ne 'test') {
+                $lint = if ($name -eq 'app') { "lint${Variant}Debug" } else { 'lintDebug' }
+                $tasks += ":${name}:$lint"
+            }
         }
         if ($protocols.Count -eq 1) { & $native -Protocol $protocols[0] }
         elseif ($protocols.Count -gt 1) { & $native }
         if ($Tests) { $tasks += @('--tests', $Tests) }
         if ($Level -eq 'L3') {
-            $tasks += ':app:assembleDebug'
+            $tasks += ":app:assemble${Variant}Debug"
             $checkApk = $protocols.Count -gt 0
         }
     }
     Write-Host "[$Level] Gradle: $($tasks -join ' ')"
     $tasks += '--console=plain'
-    if ($env:CI -eq 'true') { $tasks += '--no-daemon' }
+    if ($env:CI -eq 'true') { $tasks += @('--no-daemon', '-PcastoraUnsignedSystemCheck=true') }
     if ($Fresh) { $tasks += @('--rerun-tasks', '--no-build-cache') }
     if ($windows) { & $wrapper @tasks } else { & bash $wrapper @tasks }
     if ($LASTEXITCODE -ne 0) { throw "Gradle failed (exit $LASTEXITCODE)" }
     foreach ($name in $reports) {
         $directory = if ($modulePaths.ContainsKey($name)) { $modulePaths[$name] } else { $name }
-        Assert-ExecutedTests "$directory/build/test-results/$($unitTasks[$name])"
+        if ($name -eq 'app' -and $Level -eq 'L4') {
+            foreach ($flavor in 'Standard','System') { Assert-ExecutedTests "$directory/build/test-results/test${flavor}DebugUnitTest" }
+        } else { Assert-ExecutedTests "$directory/build/test-results/$($unitTasks[$name])" }
     }
     if ($checkApk) {
         $python = if ($windows) { 'python' } else { 'python3' }
-        & $python (Join-Path $PSScriptRoot 'check-native-apk.py') (Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk')
-        if ($LASTEXITCODE) { throw 'Native ABI or 16 KB alignment check failed' }
+        $variants = if ($Level -eq 'L4') { 'standard','system' } else { $Variant.ToLowerInvariant() }
+        foreach ($flavor in $variants) {
+            $out = Join-Path $root "app/build/outputs/apk/$flavor/debug"
+            $metadata = Get-Content -Raw -LiteralPath (Join-Path $out 'output-metadata.json') | ConvertFrom-Json
+            & $python (Join-Path $PSScriptRoot 'check-native-apk.py') (Join-Path $out $metadata.elements[0].outputFile) --variant $flavor
+            if ($LASTEXITCODE) { throw "Native ABI or 16 KB alignment check failed for $flavor" }
+        }
         if ($Level -eq 'L4') {
             & $python (Join-Path $PSScriptRoot 'check-native-apk.py') (Join-Path $root 'apps/sender-android/build/outputs/apk/debug/sender-android-debug.apk') --sender
             if ($LASTEXITCODE) { throw 'Sender ABI or 16 KB alignment check failed' }

@@ -2,7 +2,7 @@
 
 本仓库基于已授权的 XCast 源码版本 `dcdd5a4ef02d7460500e6c7cb1979ca9680e3093` 迁入私有协议、实时镜像、网页信令和独立发送端。模块内部保留了协议字段、JNI 符号和兼容性命名。Castora 接收器负责会话身份、接纳、主音频、渲染资源和产品界面。
 
-- Android 的接收入口在 `app`，发送入口在 `apps/sender-android`。通过 `:app:assembleDebug` 与 `:sender-android:assembleDebug` 构建。接收端支持 API 24 起，独立发送端沿用 API 29 起的屏幕与系统音频采集。
+- Android 的标准接收端用 `:app:assembleStandardDebug` 构建，系统版用 `:app:assembleSystemRelease`。系统签名目录由 `CASTORA_SYSTEM_SIGNING_DIR` 指定，默认取仓库忽略的 `.signing/`，内含 `system.keystore` 及提供 `system.storePassword`、`system.keyAlias`、`system.keyPassword` 的 `signing.properties`。CI 仅构建并检查未签名的系统 debug 产物。接收端最低 API 24。独立 Android 发送端用 `:sender-android:assembleDebug` 构建，最低 API 29。
 - Windows 使用 `tools/build/build_windows.ps1 -Configuration Release -Test -Package`。Linux 使用 `bash tools/build/build_linux.sh --test --package`。两个桌面端共用 `native/xcast-sender`。
 - 网页、配对码、信令和浏览器验收入口见 `services/webcast/README.md`。
 

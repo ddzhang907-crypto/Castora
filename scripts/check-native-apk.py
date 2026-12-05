@@ -14,7 +14,7 @@ VENDOR_32BIT = {
     ("armeabi-v7a", "libjingle_peerconnection_so.so"): "1ca9032de8b1e96a264c30c1bef3e9d35392a69804e66ccaa54f6b23200a7aa3",
 }
 
-def verify(apk, sender=False):
+def verify(apk, sender=False, variant=None):
     full = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
     required = {name: full for name in ("libcastora_dlna_jni.so", "libcastora_airplay_jni.so",
                                         "libxcast_udp.so", "libxcast_opus_jni.so", "libxcast_audio_output_jni.so", "liboboe.so")}
@@ -23,6 +23,14 @@ def verify(apk, sender=False):
         required = {"libxcast_opus_jni.so": full - {"x86"}}
     abis = {name: set() for name in required}
     with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
+        if variant == "standard":
+            manifest = archive.read("AndroidManifest.xml")
+            for permission in ("android.permission.CONFIGURE_WIFI_DISPLAY", "android.permission.NETWORK_SETTINGS"):
+                assert all(permission.encode(enc) not in manifest for enc in ("utf-8", "utf-16le")), permission
+            for name in archive.namelist():
+                assert not name.endswith("/libmiracast_udp.so"), name
+                if name.endswith(".dex"):
+                    assert b"Lcom/echo/xcast/miracast/" not in archive.read(name), name
         for entry in archive.infolist():
             if not entry.filename.startswith("lib/") or not entry.filename.endswith(".so"):
                 continue
@@ -57,5 +65,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--sender", action="store_true")
+    parser.add_argument("--variant", choices=("standard", "system"))
     args = parser.parse_args()
-    verify(args.apk, args.sender)
+    verify(args.apk, args.sender, args.variant)

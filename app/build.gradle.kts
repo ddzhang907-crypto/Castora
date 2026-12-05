@@ -1,9 +1,17 @@
 import java.net.URI
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val signingDir = providers.environmentVariable("CASTORA_SYSTEM_SIGNING_DIR").orNull?.let(::file)
+    ?: rootProject.file(".signing")
+val signingValues = Properties().apply {
+    signingDir.resolve("signing.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
+}
+val unsignedSystemCheck = providers.gradleProperty("castoraUnsignedSystemCheck").orNull == "true"
 
 android {
     packaging.jniLibs.pickFirsts.add("**/libc++_shared.so")
@@ -25,8 +33,24 @@ android {
             it.rawQuery == null && it.rawFragment == null
     }) { "castoraWebOrigin must be an HTTPS origin" }
     defaultConfig.buildConfigField("String", "WEB_ORIGIN", "\"" + origin + "\"")
+    val platformSigning = signingConfigs.create("oemPlatform") {
+        storeFile = signingDir.resolve("system.keystore")
+        storePassword = signingValues.getProperty("system.storePassword")
+        keyAlias = signingValues.getProperty("system.keyAlias")
+        keyPassword = signingValues.getProperty("system.keyPassword")
+    }
+    flavorDimensions += "platform"
+    productFlavors {
+        create("standard") { dimension = "platform" }
+        create("system") {
+            dimension = "platform"
+            applicationIdSuffix = ".system"
+            if (!unsignedSystemCheck) signingConfig = platformSigning
+        }
+    }
     buildTypes {
         debug {
+            signingConfig = null
             applicationIdSuffix = ".debug"
             if (origin.isEmpty()) buildConfigField("String", "WEB_ORIGIN", "\"http://127.0.0.1:8080\"")
         }
@@ -42,6 +66,17 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().withFlavor("platform" to "standard").withBuildType("debug")) {
+        val debugKey = android.signingConfigs.getByName("debug")
+        it.signingConfig?.setConfig(debugKey)
+        it.androidTest?.signingConfig?.setConfig(debugKey)
+    }
+    if (unsignedSystemCheck) {
+        beforeVariants(selector().withFlavor("platform" to "system").withBuildType("release")) { it.enable = false }
     }
 }
 

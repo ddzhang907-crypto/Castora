@@ -20,6 +20,7 @@
 .\scripts\verify.ps1 -Level L2 -Module cast-core -Tests 'app.castora.core.UrlSessionsTest'
 .\scripts\verify.ps1 -Level L3 -Module cast-core,cast-media,app
 .\scripts\verify.ps1 -Level L3 -Module protocol-airplay
+.\scripts\verify.ps1 -Level L3 -Module app -Variant System
 .\scripts\verify-native.ps1 -Protocol dlna                 # 仅验证该协议的 C++ Host 实现
 .\scripts\verify.ps1 -Level L4
 ```
@@ -41,7 +42,7 @@ CI 对 PR、main 推送和手动工作流执行完整 Android 门禁。独立发
 ```powershell
 adb devices -l
 $serial = 'emulator-5554'   # 换成选定的设备
-adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
+adb -s $serial install -r .\app\build\outputs\apk\standard\debug\app-standard-debug.apk
 python scripts/test-home.py --serial $serial --page settings
 ```
 
