@@ -264,7 +264,7 @@ internal fun PlaybackScreen(
     ) {
         val wide = maxWidth > maxHeight
         when (kind) {
-            ContentKind.Video -> {
+            ContentKind.Video, ContentKind.Mirroring -> {
                 val ratio = item.aspect.coerceIn(.1f, 10f)
                 val w = minOf(maxWidth, maxHeight * ratio)
                 AndroidView(
@@ -284,7 +284,6 @@ internal fun PlaybackScreen(
                     )
                 }
             ContentKind.Audio -> MusicScene(item, playing, status, wide)
-            ContentKind.Mirroring -> Unit
         }
         val tapLabel = stringResource(if (playing) R.string.play_pause else R.string.play_resume)
         val latestToggle by rememberUpdatedState(::toggle)

@@ -14,7 +14,7 @@ add_library(castora_dlna STATIC dlna/description.cpp dlna/protocol.cpp dlna/serv
 set_target_properties(castora_dlna PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(castora_dlna PUBLIC dlna PRIVATE third_party/tinyxml2)
 add_library(castora_airplay STATIC airplay/discovery.cpp airplay/mdns.cpp airplay/control.cpp airplay/server.cpp
-    airplay/info.cpp airplay/pairing.cpp airplay/plist.cpp airplay/transport.cpp)
+    airplay/info.cpp airplay/pairing.cpp airplay/plist.cpp airplay/transport.cpp airplay/tracks.cpp)
 set_target_properties(castora_airplay PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(castora_airplay PUBLIC airplay)
 if(WIN32)

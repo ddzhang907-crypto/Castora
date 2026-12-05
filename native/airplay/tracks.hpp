@@ -1,0 +1,33 @@
+#pragma once
+#include "../net/socket.hpp"
+#include "airplay.hpp"
+#include "plist.hpp"
+namespace castora::airplay {
+net::Fd endpoint(const std::string &ip, int type, uint16_t &port);
+class Tracks {
+  public:
+    Reply configure(const plist::Value &streams, const std::string &ip, const LiveBackend &live);
+    bool mirror() const { return mirrorListen_.s != net::invalid; }
+    bool audio() const { return audio_.s != net::invalid; }
+    bool any() const { return mirror() || audio(); }
+    int start(const LiveBackend &live);
+    void stop(const LiveBackend &live);
+    void remove(uint64_t type, const LiveBackend &live);
+    void flush(const LiveBackend &live);
+    void watch(fd_set &reads, net::Socket &top) const;
+    bool poll(const sockaddr_in &peer, const LiveBackend &live);
+    bool recording = false;
+
+  private:
+    net::Fd mirrorListen_, mirror_, audio_, audioControl_;
+    uint16_t mirrorPort_ = 0, audioPort_ = 0, audioControlPort_ = 0, expectedSeq_ = 0;
+    uint64_t mirrorId_ = 0;
+    uint32_t lastRtp_ = 0;
+    uint64_t extendedRtp_ = 0;
+    bool haveRtp_ = false;
+    int ct_ = 0, rate_ = 44100, channels_ = 2, nalWidth_ = 4;
+    std::string records_, config_;
+    bool videoIn(const char *, size_t, const LiveBackend &);
+    bool audioIn(char *, size_t, const LiveBackend &);
+};
+} // namespace castora::airplay

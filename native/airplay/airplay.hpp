@@ -63,6 +63,13 @@ struct Reply {
 enum class Primitive { Agree, Sign, Verify, Sha512, AesCtr };
 using Crypto = std::function<std::string(Primitive, const std::string &, const std::string &)>;
 using StageTrace = std::function<void(const char *, int)>;
+enum class SampleFormat { AvcConfig, Avc, Pcm16, AacLc, AacEld, Alac };
+struct LiveBackend {
+    std::function<int(bool)> open;
+    std::function<bool(SampleFormat,const char *,size_t,int64_t,int,int)> sample;
+    std::function<bool()> active;
+    std::function<void()> stop, flush;
+};
 class Pairing {
   public:
     Reply handle(const Request &, const Identity &, const Crypto &);
@@ -95,7 +102,8 @@ class Server {
     ~Server();
     int port() const;
     bool ready() const;
-    void pump(media::Backend &, int timeout, const Crypto &crypto = {}, const StageTrace &trace = {});
+    void pump(media::Backend &, int timeout, const Crypto &crypto = {}, const StageTrace &trace = {},
+              const LiveBackend &live = {});
 
   private:
     struct Impl;

@@ -1,0 +1,216 @@
+package app.castora.media
+
+import android.media.*
+import android.view.Surface
+import app.castora.core.LiveFormat
+import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** A single owner drives the codecs. A slow device backpressures the sender through a bounded ingress queue. */
+internal class LiveDecoder(
+    private val onVideo: (Int, Int) -> Unit,
+    private val onAudio: () -> Unit,
+    private val onError: () -> Unit,
+) {
+    private data class Packet(val format: LiveFormat, val bytes: ByteArray, val pts: Long, val rate: Int, val channels: Int)
+    private val queue = ArrayBlockingQueue<Packet>(96)
+    private val queuedBytes = AtomicLong()
+    private val running = AtomicBoolean(true)
+    private val reset = AtomicBoolean()
+    @Volatile var surface: Surface? = null
+    private var video: MediaCodec? = null
+    private var audio: MediaCodec? = null
+    private var speaker: AudioTrack? = null
+    private var config: ByteArray? = null
+    private var configuredSurface: Surface? = null
+    private var audioType: LiveFormat? = null
+    private var audioRate = 0
+    private var audioChannels = 0
+    private var hasPicture = false
+    private var hasSound = false
+    private var width = 1280
+    private var height = 720
+    private var waitForIdr = true
+    private val worker = Thread(::decode, "Castora live decoder").apply { start() }
+
+    fun offer(format: LiveFormat, source: ByteBuffer, pts: Long, rate: Int, channels: Int): Boolean {
+        if (!running.get()) return false
+        val size = source.remaining()
+        if (size !in 1..4_194_304) return false
+        if (queuedBytes.addAndGet(size.toLong()) > 8_388_608) {
+            queuedBytes.addAndGet(-size.toLong())
+            return false
+        }
+        val bytes = ByteArray(size)
+        source.get(bytes)
+        if (queue.offer(Packet(format, bytes, pts, rate, channels))) return true
+        queuedBytes.addAndGet(-size.toLong())
+        return false
+    }
+    fun flush() { reset.set(true) }
+    fun close() { running.set(false); worker.interrupt() }
+    private fun drainQueue() {
+        while (true) {
+            val p = queue.poll() ?: break
+            queuedBytes.addAndGet(-p.bytes.size.toLong())
+        }
+    }
+    private fun decode() {
+        try {
+            while (running.get()) {
+                if (reset.getAndSet(false)) {
+                    drainQueue()
+                    video?.release(); video = null
+                    audio?.release(); audio = null
+                    speaker?.release(); speaker = null
+                    waitForIdr = true; hasPicture = false; hasSound = false
+                }
+                val p = queue.poll(10, TimeUnit.MILLISECONDS)
+                if (p != null) {
+                    queuedBytes.addAndGet(-p.bytes.size.toLong())
+                    when (p.format) {
+                        LiveFormat.AvcConfig -> {
+                            if (config?.contentEquals(p.bytes) != true) {
+                                config = p.bytes; video?.release(); video = null; waitForIdr = true
+                            }
+                        }
+                        LiveFormat.Avc -> videoPacket(p)
+                        LiveFormat.Pcm16 -> writePcm(ByteBuffer.wrap(p.bytes), p.rate, p.channels)
+                        else -> audioPacket(p)
+                    }
+                }
+                video?.let { drain(it, true) }
+                audio?.let { drain(it, false) }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: RuntimeException) {
+            if (running.get()) onError()
+        } catch (_: java.io.IOException) {
+            if (running.get()) onError()
+        } finally {
+            running.set(false)
+            drainQueue()
+            try { video?.release() } finally { try { audio?.release() } finally { speaker?.release() } }
+        }
+    }
+    private fun create(mime: String, format: MediaFormat, target: Surface?): MediaCodec {
+        val codec = MediaCodec.createDecoderByType(mime)
+        try { codec.configure(format, target, null, 0); codec.start(); return codec }
+        catch (error: Exception) { codec.release(); throw error }
+    }
+    private fun videoPacket(p: Packet) {
+        val target = surface
+        if (target !== configuredSurface || target?.isValid != true) {
+            video?.release(); video = null; configuredSurface = target; waitForIdr = true
+            hasPicture = false
+        }
+        if (target == null || !target.isValid) return
+        val csd = config ?: return
+        if (waitForIdr) {
+            val b = p.bytes
+            val idr = (0 until (b.size-4)).any { i ->
+                b[i] == 0.toByte() && b[i+1] == 0.toByte() && b[i+2] == 0.toByte() &&
+                    b[i+3] == 1.toByte() && b[i+4].toInt() and 31 == 5
+            }
+            if (!idr) return
+            waitForIdr = false
+        }
+        val codec = video ?: create(MediaFormat.MIMETYPE_VIDEO_AVC,
+            MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4_194_304)
+            }, target).also { video = it }
+        input(codec, p, true)
+    }
+    private fun audioPacket(p: Packet) {
+        if (p.rate !in 8000..192000 || p.channels !in 1..2) return
+        val mime = if (p.format == LiveFormat.Alac) "audio/alac" else MediaFormat.MIMETYPE_AUDIO_AAC
+        if (audioType != p.format || audioRate != p.rate || audioChannels != p.channels) {
+            audio?.release(); audio = null
+            audioType = p.format; audioRate = p.rate; audioChannels = p.channels
+        }
+        val codec = audio ?: create(mime, MediaFormat.createAudioFormat(mime, p.rate, p.channels).apply {
+            val csd = audioConfig(p.format, p.rate, p.channels)
+            setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+        }, null).also { audio = it }
+        input(codec, p, false)
+    }
+    private fun input(codec: MediaCodec, p: Packet, picture: Boolean) {
+        var index = codec.dequeueInputBuffer(0)
+        while (index < 0 && running.get()) {
+            drain(codec, picture)
+            index = codec.dequeueInputBuffer(5_000)
+        }
+        if (index < 0) return
+        val input = checkNotNull(codec.getInputBuffer(index))
+        check(input.capacity() >= p.bytes.size)
+        input.clear(); input.put(p.bytes)
+        codec.queueInputBuffer(index, 0, p.bytes.size, p.pts, 0)
+    }
+    private fun drain(codec: MediaCodec, picture: Boolean) {
+        val info = MediaCodec.BufferInfo()
+        while (running.get()) {
+            val index = codec.dequeueOutputBuffer(info, 0)
+            if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (picture) {
+                    val f = codec.outputFormat
+                    width = if (f.containsKey("crop-right")) f.getInteger("crop-right")-f.getInteger("crop-left")+1 else f.getInteger(MediaFormat.KEY_WIDTH)
+                    height = if (f.containsKey("crop-bottom")) f.getInteger("crop-bottom")-f.getInteger("crop-top")+1 else f.getInteger(MediaFormat.KEY_HEIGHT)
+                    hasPicture = false
+                }
+                continue
+            }
+            if (index < 0) return
+            if (picture) {
+                val show = info.size > 0 && configuredSurface?.isValid == true
+                codec.releaseOutputBuffer(index, show)
+                if (show && !hasPicture) { hasPicture = true; onVideo(width,height) }
+            } else {
+                val f = codec.outputFormat
+                val data = codec.getOutputBuffer(index)
+                if (info.size > 0 && data != null) {
+                    data.position(info.offset); data.limit(info.offset + info.size)
+                    writePcm(data,f.getInteger(MediaFormat.KEY_SAMPLE_RATE),f.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                }
+                codec.releaseOutputBuffer(index, false)
+            }
+        }
+    }
+    private fun writePcm(bytes: ByteBuffer, rate: Int, channels: Int) {
+        val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+        var track = speaker
+        if (track == null || track.sampleRate != rate || track.channelCount != channels) {
+            track?.release()
+            val fmt = AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(mask).build()
+            track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setAudioFormat(fmt).setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(rate,mask,AudioFormat.ENCODING_PCM_16BIT),rate*channels/10)).build()
+            track.play(); speaker = track
+        }
+        while (running.get() && bytes.hasRemaining()) {
+            val written = track.write(bytes,bytes.remaining(),AudioTrack.WRITE_NON_BLOCKING)
+            check(written >= 0)
+            if (written == 0) Thread.sleep(3)
+            else if (!hasSound) { hasSound = true; onAudio() }
+        }
+    }
+    private fun audioConfig(format: LiveFormat, rate: Int, channels: Int): ByteArray {
+        if (format == LiveFormat.Alac) {
+            return ByteBuffer.allocate(24).putInt(352).put(0).put(16).put(40).put(10).put(14)
+                .put(channels.toByte()).putShort(255).putInt(0).putInt(0).putInt(rate).array()
+        }
+        val index = listOf(96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000).indexOf(rate)
+        require(index >= 0)
+        if (format == LiveFormat.AacEld) {
+            // Escaped audio object type 39, sample index, channel configuration, ELD flags and terminator.
+            val bits = (31L shl 27) or (7L shl 21) or (index.toLong() shl 17) or
+                (channels.toLong() shl 13) or (1L shl 12)
+            return ByteBuffer.allocate(4).putInt(bits.toInt()).array()
+        }
+        return byteArrayOf(((2 shl 3) or (index shr 1)).toByte(), ((index shl 7) or (channels shl 3)).toByte())
+    }
+}

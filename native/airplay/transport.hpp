@@ -2,15 +2,16 @@
 #include "../net/socket.hpp"
 #include "airplay.hpp"
 #include "plist.hpp"
+#include "tracks.hpp"
 
 namespace castora::airplay {
 class Transport {
   public:
     explicit Transport(std::string ip) : ip_(std::move(ip)) {}
-    Reply request(const Request &r, net::Socket control, const std::string &peer);
+    Reply request(const Request &r, net::Socket control, const std::string &peer, const LiveBackend &live);
     void watch(fd_set &reads, net::Socket &top) const;
-    void poll();
-    void disconnected(net::Socket control);
+    void poll(const LiveBackend &live);
+    void disconnected(net::Socket control, const LiveBackend &live);
     bool owns(net::Socket control) const { return owner_ == control && control != net::invalid; }
 
   private:
@@ -21,7 +22,9 @@ class Transport {
     std::string session_;
     uint16_t eventPort_ = 0, clockPort_ = 0;
     Time::time_point nextTiming_{};
-    Reply setup(const plist::Value &body, net::Socket control, const std::string &peer);
-    void reset();
+    Tracks tracks_;
+    Reply setup(const plist::Value &body, net::Socket control, const std::string &peer,
+                const LiveBackend &live);
+    void reset(const LiveBackend &live);
 };
 } // namespace castora::airplay

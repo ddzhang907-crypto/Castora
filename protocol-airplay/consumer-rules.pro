@@ -1,3 +1,4 @@
 -keep class app.castora.airplay.NativeAirPlay { native <methods>; }
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { int command(int,byte[],byte[],byte[],byte[],long); long[] clock(); }
 -keepclassmembers class app.castora.airplay.AirPlayCallbacks { byte[] crypto(int,byte[],byte[]); }
+-keepclassmembers class app.castora.airplay.AirPlayCallbacks { int openLive(boolean); boolean liveSample(int,java.nio.ByteBuffer,long,int,int); boolean liveActive(); void stopLive(); void flushLive(); }

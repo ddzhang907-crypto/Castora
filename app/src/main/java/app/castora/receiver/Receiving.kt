@@ -90,7 +90,7 @@ internal class Receiving(private val app: Context) {
                     val output = playback.bind(route.network, local, lan.prefix)
                     binding = DlnaBinding(lan, name, identity, output)
                     airBinding =
-                        AirPlayBinding(lan.address, lan.prefix, lan.wifi, name, identity, output)
+                        AirPlayBinding(lan.address, lan.prefix, lan.wifi, name, identity, output, playback.live)
                     try {
                         receiver.start(choice.protocols)
                         awaitCancellation()

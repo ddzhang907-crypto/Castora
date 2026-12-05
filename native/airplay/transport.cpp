@@ -7,7 +7,6 @@
 namespace castora::airplay {
 using namespace net;
 using namespace std::chrono_literals;
-namespace {
 Fd endpoint(const std::string &ip, int type, uint16_t &port) {
     Fd fd(socket(AF_INET, type, 0));
     auto addr = address(ip, 0);
@@ -19,6 +18,7 @@ Fd endpoint(const std::string &ip, int type, uint16_t &port) {
     port = ntohs(addr.sin_port);
     return fd;
 }
+namespace {
 void timestamp(char *p) {
     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                   std::chrono::system_clock::now().time_since_epoch())
@@ -31,7 +31,9 @@ void timestamp(char *p) {
     }
 }
 } // namespace
-void Transport::reset() {
+void Transport::reset(const LiveBackend &live) {
+    tracks_.stop(live);
+    tracks_ = Tracks{};
     owner_ = invalid;
     event_ = Fd{};
     eventListener_ = Fd{};
@@ -41,11 +43,12 @@ void Transport::reset() {
     eventPort_ = clockPort_ = 0;
     nextTiming_ = {};
 }
-void Transport::disconnected(Socket control) {
+void Transport::disconnected(Socket control, const LiveBackend &live) {
     if (owns(control))
-        reset();
+        reset(live);
 }
-Reply Transport::setup(const plist::Value &body, Socket control, const std::string &peer) {
+Reply Transport::setup(const plist::Value &body, Socket control, const std::string &peer,
+                       const LiveBackend &live) {
     using V = plist::Value;
     if (body.kind != V::Dict)
         return {400};
@@ -56,8 +59,14 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
     auto encryption = body.get("et");
     if (encryption && (encryption->kind != V::Integer || encryption->integer != 0))
         return {501};
-    if (body.get("streams"))
-        return {501};
+    if (auto streams = body.get("streams")) {
+        if (!owns(control))
+            return {454};
+        auto reply = tracks_.configure(*streams, ip_, live);
+        if (reply.code == 200)
+            reply.headers = "Session: " + session_ + "\r\n";
+        return reply;
+    }
     auto clock = body.get("timingPort");
     if (!clock || clock->kind != V::Integer || clock->integer < 1024 || clock->integer > 65535)
         return {400};
@@ -86,13 +95,13 @@ Reply Transport::setup(const plist::Value &body, Socket control, const std::stri
             plist::encode(V::dict({{"eventPort", V::num(eventPort_)}, {"timingPort", V::num(clockPort_)}})),
             "application/x-apple-binary-plist", false, "Session: " + session_ + "\r\n"};
 }
-Reply Transport::request(const Request &r, Socket control, const std::string &peer) {
+Reply Transport::request(const Request &r, Socket control, const std::string &peer, const LiveBackend &live) {
     auto sid = r.header("session");
     if (!sid.empty() && (!owns(control) || sid.substr(0, sid.find(';')) != session_))
         return {454};
     if (r.method == "SETUP") {
         try {
-            return setup(plist::decode(r.body), control, peer);
+            return setup(plist::decode(r.body), control, peer, live);
         } catch (const plist::Invalid &) {
             return {400};
         }
@@ -100,33 +109,55 @@ Reply Transport::request(const Request &r, Socket control, const std::string &pe
     if (!owns(control))
         return {454};
     if (r.method == "TEARDOWN") {
-        // Stream-specific removal becomes relevant once media tracks are attached.
         if (!r.body.empty()) {
             try {
                 auto params = plist::decode(r.body);
                 if (params.kind != plist::Value::Dict)
                     return {400};
+                if (auto streams = params.get("streams")) {
+                    if (streams->kind != plist::Value::Array)
+                        return {400};
+                    for (const auto &s : streams->array) {
+                        auto t = s.get("type");
+                        if (!t || t->kind != plist::Value::Integer)
+                            return {400};
+                    }
+                    for (const auto &s : streams->array)
+                        tracks_.remove(s.get("type")->integer, live);
+                    return {};
+                }
             } catch (const plist::Invalid &) {
                 return {400};
             }
         }
-        reset();
+        reset(live);
         return {};
     }
     if (r.method == "GET_PARAMETER" && r.body.empty())
         return {};
+    if (r.method == "RECORD")
+        return {tracks_.start(live)};
+    if (r.method == "FLUSH" && tracks_.any()) {
+        tracks_.flush(live);
+        return {};
+    }
     return {455};
 }
 void Transport::watch(fd_set &reads, Socket &top) const {
+    tracks_.watch(reads, top);
     for (auto fd : {eventListener_.s, event_.s, timing_.s})
         if (fd != invalid) {
             FD_SET(fd, &reads);
             top = std::max(top, fd);
         }
 }
-void Transport::poll() {
+void Transport::poll(const LiveBackend &live) {
     if (owner_ == invalid)
         return;
+    if (!tracks_.poll(sender_, live)) {
+        reset(live);
+        return;
+    }
     sockaddr_in peer{};
     Length length = sizeof(peer);
     Fd incoming(accept(eventListener_.s, reinterpret_cast<sockaddr *>(&peer), &length));

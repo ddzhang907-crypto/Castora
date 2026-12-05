@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Network
 import android.view.SurfaceView
+import android.view.SurfaceHolder
+import android.os.SystemClock
+import java.nio.ByteBuffer
 import androidx.media3.common.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -49,6 +52,81 @@ class PlaybackController(context: Context) {
     private var wantsPlay = false
     private var volume = 100
     private var muted = false
+    private var liveDecoder: LiveDecoder? = null
+    private val surfaceChanges = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) { liveDecoder?.surface = holder.surface }
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { liveDecoder?.surface = holder.surface }
+        override fun surfaceDestroyed(holder: SurfaceHolder) { liveDecoder?.surface = null }
+    }
+
+    val live = LivePlayback { id, kind -> withContext(Dispatchers.Main.immediate) {
+        if (current.value != null) return@withContext null
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        work = scope
+        current.value = Presentation(id, UrlMedia("", "", "", "", kind))
+        time.value = MediaClock(MediaPhase.Buffering)
+        val decoder = LiveDecoder({ w, h -> scope.launch {
+            if (current.value?.id == id) {
+                current.update { it?.copy(firstFrame = true, aspect = w.toFloat() / maxOf(h,1)) }
+                time.update { it.copy(phase = MediaPhase.Playing) }
+            }
+        } }, { scope.launch {
+            if (current.value?.id == id && kind == ContentKind.Audio) time.update { it.copy(phase = MediaPhase.Playing) }
+        } }, { scope.launch {
+            if (current.value?.id == id) {
+                current.update { it?.copy(failure = MediaFailure.Format) }
+                time.update { it.copy(phase = MediaPhase.Error) }
+            }
+        } })
+        liveDecoder = decoder
+        decoder.surface = surface?.holder?.surface
+        object : LiveOutput {
+            override val clock = this@PlaybackController.clock
+            private var clockJob: Job? = null
+            private var coverJob: Job? = null
+            override fun offer(format: LiveFormat, bytes: ByteBuffer, timestampUs: Long, sampleRate: Int, channels: Int) =
+                decoder.offer(format, bytes, timestampUs, sampleRate, channels)
+            override fun flush() { decoder.flush() }
+            override fun metadata(title: String?, artist: String?, artwork: ByteArray?) {
+                scope.launch {
+                    if (current.value?.id != id) return@launch
+                    current.update { it?.copy(media = it.media.copy(title = title ?: it.media.title, artist = artist ?: it.media.artist)) }
+                    if (artwork != null) {
+                        coverJob?.cancel()
+                        coverJob = scope.launch {
+                            val bitmap = withContext(Dispatchers.Default) {
+                                val o=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                                BitmapFactory.decodeByteArray(artwork,0,artwork.size,o)
+                                if (o.outWidth !in 1..8192 || o.outHeight !in 1..8192) return@withContext null
+                                o.inJustDecodeBounds=false
+                                while(maxOf(o.outWidth,o.outHeight)/o.inSampleSize.coerceAtLeast(1)>512) o.inSampleSize=o.inSampleSize.coerceAtLeast(1)*2
+                                BitmapFactory.decodeByteArray(artwork,0,artwork.size,o)
+                            }
+                            current.update { if(it?.id==id) it.copy(artwork=bitmap) else it }
+                        }
+                    }
+                }
+            }
+            override fun progress(positionMs: Long, durationMs: Long, seekable: Boolean) {
+                scope.launch {
+                    clockJob?.cancel()
+                    val base=SystemClock.elapsedRealtime()
+                    clockJob=scope.launch {
+                        while (current.value?.id==id) {
+                            val value=positionMs+SystemClock.elapsedRealtime()-base
+                            time.update { it.copy(positionMs=if(durationMs>=0) value.coerceAtMost(durationMs) else value,
+                                durationMs=durationMs,seekable=seekable) }
+                            if(time.value.phase!=MediaPhase.Playing) break
+                            delay(400)
+                        }
+                    }
+                }
+            }
+            override suspend fun close() = withContext(Dispatchers.Main.immediate) {
+                if(current.value?.id==id) release()
+            }
+        }
+    } }
 
     fun bind(network: Network?, local: Inet4Address, prefix: Int): UrlPlayback {
         val policy = MediaNetwork(local, prefix)
@@ -88,10 +166,17 @@ class PlaybackController(context: Context) {
             }
         }
     }
-    fun attach(view: SurfaceView) { surface = view; exo?.setVideoSurfaceView(view) }
-    fun detach(view: SurfaceView) { if (surface === view) { exo?.clearVideoSurfaceView(view); surface = null } }
+    fun attach(view: SurfaceView) {
+        surface = view; view.holder.addCallback(surfaceChanges)
+        liveDecoder?.surface = view.holder.surface; exo?.setVideoSurfaceView(view)
+    }
+    fun detach(view: SurfaceView) {
+        view.holder.removeCallback(surfaceChanges)
+        if (surface === view) { liveDecoder?.surface = null; exo?.clearVideoSurfaceView(view); surface = null }
+    }
 
     private fun release() {
+        liveDecoder?.close(); liveDecoder = null
         artworkTask = null // The session scope below owns and cancels its decode.
         current.value = null
         work?.cancel(); work = null

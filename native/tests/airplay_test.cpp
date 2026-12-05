@@ -1,4 +1,5 @@
 #include "airplay.hpp"
+#include "tracks.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace castora::airplay;
@@ -28,6 +29,35 @@ static void check_pairing(const Identity &id) {
     expect(connection.handle(finish, id, primitives).code == 403, "consumed proof");
 }
 int main() {
+    {
+        using namespace castora::net;
+        using V=plist::Value;
+        NetworkRuntime network;
+        Tracks tracks;
+        bool active=false;
+        int delivered=0;
+        LiveBackend live;
+        live.open=[&](bool mirror){expect(!mirror,"audio-only admission");active=true;return 200;};
+        live.active=[&]{return active;};live.stop=[&]{active=false;};
+        live.sample=[&](SampleFormat fmt,const char *p,size_t n,int64_t pts,int rate,int channels){
+            expect(fmt==SampleFormat::Pcm16 && n==4 && std::string(p,n)=="badc" && pts==0 &&
+                   rate==44100 && channels==2,"decoded RTP header and network PCM order");++delivered;return true;
+        };
+        const auto reply=tracks.configure(V::list({V::dict({{"type",V::num(96)},{"ct",V::num(1)}})}),"127.0.0.1",live);
+        expect(reply.code==200 && !active,"setup reserves transport only");
+        auto description=plist::decode(reply.body);
+        auto port=description.get("streams")->array.front().get("dataPort")->integer;
+        Fd sock(socket(AF_INET,SOCK_DGRAM,0));
+        auto dst=address("127.0.0.1",static_cast<int>(port));
+        const std::string packet=std::string("\x80\x60\x01\x00",4)+std::string(8,'\0')+"abcd";
+        for(int i=0;i<2;++i) {
+            expect(sendto(sock.s,packet.data(),static_cast<int>(packet.size()),0,
+                   reinterpret_cast<const sockaddr*>(&dst),sizeof(dst))==static_cast<int>(packet.size()),"RTP send");
+            expect(tracks.poll(dst,live),"RTP receive");
+        }
+        expect(active && delivered==1,"deduplicated media admission");
+        tracks.remove(96,live);expect(!active && !tracks.any(),"last track releases media");
+    }
     const std::string uuid = "72bc81ae-07ae-4300-a1ce-779954c18bf6";
     const std::string key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
     auto id = identity("Living.Room", uuid, "127.0.0.1", 7368, key);

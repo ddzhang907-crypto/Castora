@@ -206,7 +206,7 @@ struct Server::Impl {
             second = true;
         }
     }
-    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace) {
+    void process(Client &c, media::Backend &b, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
         if (!c.out.empty())
             return;
         if (!c.reverseKey.empty()) {
@@ -277,7 +277,7 @@ struct Server::Impl {
             } else if (id.profile.has_raop() && req.version == "RTSP/1.0" &&
                        (req.method == "SETUP" || req.method == "TEARDOWN" || req.method == "RECORD" ||
                         req.method == "FLUSH" || req.method == "GET_PARAMETER" || req.method == "SET_PARAMETER")) {
-                r = transport.request(req, c.fd.s, c.peer);
+                r = transport.request(req, c.fd.s, c.peer,live);
             } else {
                 r = mismatch ? Reply{400} : control->serve(req, c.peer, b);
             }
@@ -310,7 +310,7 @@ struct Server::Impl {
         c.sent = 0;
         c.deadline = Time::now() + (c.reverseKey.empty() ? 30s : 180s);
     }
-    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace) {
+    void pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
         dns();
         if (Time::now() >= mediaTick) {
             control->tick(b);
@@ -324,7 +324,7 @@ struct Server::Impl {
         FD_SET(udp.s, &reads);
         transport.watch(reads,top);
         for (auto &c : clients) {
-            process(c, b, crypto, trace);
+            process(c, b, crypto, trace,live);
             top = std::max(top, c.fd.s);
             if (c.out.empty())
                 FD_SET(c.fd.s, &reads);
@@ -339,7 +339,7 @@ struct Server::Impl {
             throw std::runtime_error("Socket poll failed");
         }
         auto now = Time::now();
-        transport.poll();
+        transport.poll(live);
         for (auto it = clients.begin(); it != clients.end();) {
             auto &c = *it;
             bool done = now >= c.deadline || (c.close && c.out.empty()) || (c.awaitAck && now >= c.ackAt);
@@ -353,7 +353,7 @@ struct Server::Impl {
                     if (c.in.size() > 8192 + 65536 + 8192)
                         done = true;
                     else
-                        process(c, b, crypto, trace);
+                        process(c, b, crypto, trace,live);
                 }
             } else if (!done && FD_ISSET(c.fd.s, &writes)) {
                 int sent =
@@ -367,7 +367,7 @@ struct Server::Impl {
                 }
             }
             if (done) {
-                transport.disconnected(c.fd.s);
+                transport.disconnected(c.fd.s,live);
                 it = clients.erase(it);
             } else
                 ++it;
@@ -387,7 +387,7 @@ Server::Server(const std::string &ip, int prefix, std::string name, const std::s
 Server::~Server() = default;
 int Server::port() const { return impl_->port; }
 bool Server::ready() const { return impl_->active; }
-void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace) {
-    impl_->pump(b, timeout, crypto, trace);
+void Server::pump(media::Backend &b, int timeout, const Crypto &crypto, const StageTrace &trace,const LiveBackend &live) {
+    impl_->pump(b, timeout, crypto, trace,live);
 }
 } // namespace castora::airplay

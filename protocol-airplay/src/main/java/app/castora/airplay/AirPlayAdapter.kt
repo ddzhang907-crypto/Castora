@@ -5,11 +5,12 @@ import android.net.wifi.WifiManager
 import app.castora.core.*
 import kotlinx.coroutines.*
 import java.util.UUID
+import java.nio.ByteBuffer
 
 internal class InstallationIdentity(val publicKey: String, val compute: (Int, ByteArray, ByteArray) -> ByteArray)
 
 data class AirPlayBinding(val address: String, val prefix: Int, val wifi: Boolean, val name: String,
-                          val uuid: UUID, val playback: UrlPlayback)
+                          val uuid: UUID, val playback: UrlPlayback, val live: LivePlayback? = null)
 
 internal object NativeAirPlay {
     init { System.loadLibrary("castora_airplay_jni") }
@@ -31,7 +32,8 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
             try {
                 val native = NativeAirPlay.open(config.address, config.prefix, config.name.encodeToByteArray(),
                     config.uuid.toString(), identity.publicKey)
-                val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"), identity)
+                val callbacks = AirPlayCallbacks(UrlSessions(input, config.playback, "AirPlay URL"), identity,
+                    LiveSessions(input, config.live))
                 try {
                     var ready = false
                     while (isActive) {
@@ -42,14 +44,20 @@ class AirPlayAdapter(context: Context, private val binding: () -> AirPlayBinding
                     }
                 } finally {
                     NativeAirPlay.close(native)
-                    withContext(NonCancellable) { callbacks.end() }
+                    withContext(NonCancellable) { callbacks.shutdown() }
                 }
             } finally { if (lock?.isHeld == true) lock.release() }
         }
     }
 }
 
-internal class AirPlayCallbacks(private val sessions: UrlSessions, private val identity: InstallationIdentity) {
+internal class AirPlayCallbacks(private val sessions: UrlSessions, private val identity: InstallationIdentity, private val live: LiveSessions) {
+    fun openLive(mirror: Boolean) = runBlocking { live.open(mirror) }
+    fun liveSample(format: Int, data: ByteBuffer, pts: Long, rate: Int, channels: Int) = live.sample(format,data,pts,rate,channels)
+    fun liveActive() = live.active()
+    fun stopLive() { runBlocking { live.end() } }
+    fun flushLive() { live.flush() }
+    suspend fun shutdown() { live.end(); end() }
     fun crypto(op: Int, key: ByteArray, data: ByteArray) = identity.compute(op, key, data)
     suspend fun end() = sessions.end()
     fun clock() = sessions.clock.nativeFields()

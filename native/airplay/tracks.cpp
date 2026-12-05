@@ -1,0 +1,317 @@
+#include "tracks.hpp"
+#include <algorithm>
+#include <array>
+
+namespace castora::airplay {
+using namespace net;
+namespace {
+using V = plist::Value;
+constexpr size_t maxFrame = 4 * 1024 * 1024;
+uint64_t le(const char *p, size_t w) {
+    uint64_t n = 0;
+    while (w)
+        n = (n << 8) | static_cast<uint8_t>(p[--w]);
+    return n;
+}
+uint32_t be(const char *p, size_t w) {
+    uint32_t n = 0;
+    while (w--)
+        n = (n << 8) | static_cast<uint8_t>(*p++);
+    return n;
+}
+uint64_t number(const V &v, const char *k, uint64_t fallback = 0) {
+    auto p = v.get(k);
+    return p && p->kind == V::Integer ? p->integer : fallback;
+}
+const std::string startCode("\0\0\0\1", 4);
+bool configuration(const std::string &data, int &nalWidth, std::string &annex) {
+    if (data.size() < 7 || data[0] != 1)
+        return false;
+    nalWidth = (static_cast<unsigned char>(data[4]) & 3) + 1;
+    size_t pos = 6;
+    unsigned count = static_cast<unsigned char>(data[5]) & 31;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            if (pos >= data.size())
+                return false;
+            count = static_cast<unsigned char>(data[pos++]);
+        }
+        if (!count)
+            return false;
+        for (unsigned i = 0; i < count; i++) {
+            if (pos + 2 > data.size())
+                return false;
+            size_t n = be(data.data() + pos, 2);
+            pos += 2;
+            if (!n || n > data.size() - pos)
+                return false;
+            if ((static_cast<unsigned char>(data[pos]) & 31) != (pass ? 8 : 7))
+                return false;
+            annex += startCode;
+            annex.append(data, pos, n);
+            pos += n;
+        }
+    }
+    return true;
+}
+} // namespace
+Reply Tracks::configure(const V &streams, const std::string &ip, const LiveBackend &live) {
+    if (!live.sample || !live.open)
+        return {501};
+    if (streams.kind != V::Array || streams.array.empty() || streams.array.size() > 2)
+        return {400};
+    bool wantVideo = false, wantAudio = false;
+    uint64_t id = mirrorId_;
+    int ct = ct_, rate = rate_, channels = channels_;
+    for (const auto &s : streams.array) {
+        if (s.kind != V::Dict || s.get("shk") || s.get("ekey") || s.get("eiv") || number(s, "et") != 0)
+            return {461};
+        const auto type = number(s, "type");
+        if (type == 110) {
+            if (wantVideo || !s.get("streamConnectionID"))
+                return {400};
+            id = number(s, "streamConnectionID");
+            if (mirror() && id != mirrorId_)
+                return {455};
+            wantVideo = true;
+        } else if (type == 96) {
+            if (wantAudio)
+                return {400};
+            wantAudio = true;
+            auto compression = number(s, "ct", 2);
+            if (compression != 1 && compression != 2 && compression != 4 && compression != 8)
+                return {415};
+            const auto hz = number(s, "sampleRate", 44100), ch = number(s, "channels", 2);
+            if ((hz != 44100 && hz != 48000) || (ch != 1 && ch != 2))
+                return {415};
+            ct = static_cast<int>(compression);
+            rate = static_cast<int>(hz);
+            channels = static_cast<int>(ch);
+            if (audio() && (ct != ct_ || rate != rate_ || channels != channels_))
+                return {455};
+        } else
+            return {461};
+    }
+    Fd videoFd, audioFd, controlFd;
+    uint16_t vp = 0, ap = 0, cp = 0;
+    if (wantVideo && !mirror()) {
+        videoFd = endpoint(ip, SOCK_STREAM, vp);
+        if (videoFd.s == invalid)
+            return {503};
+    }
+    if (wantAudio && !audio()) {
+        audioFd = endpoint(ip, SOCK_DGRAM, ap);
+        controlFd = endpoint(ip, SOCK_DGRAM, cp);
+        if (audioFd.s == invalid || controlFd.s == invalid)
+            return {503};
+    }
+    if (videoFd.s != invalid) {
+        if (recording)
+            stop(live);
+        mirrorListen_ = std::move(videoFd);
+        mirrorPort_ = vp;
+        mirrorId_ = id;
+    }
+    if (audioFd.s != invalid) {
+        audio_ = std::move(audioFd);
+        audioControl_ = std::move(controlFd);
+        audioPort_ = ap;
+        audioControlPort_ = cp;
+        ct_ = ct;
+        rate_ = rate;
+        channels_ = channels;
+    }
+    std::vector<V> result;
+    for (const auto &s : streams.array) {
+        if (number(s, "type") == 110)
+            result.push_back(V::dict({{"type", V::num(110)}, {"dataPort", V::num(mirrorPort_)}}));
+        else
+            result.push_back(V::dict({{"type", V::num(96)},
+                                      {"dataPort", V::num(audioPort_)},
+                                      {"controlPort", V::num(audioControlPort_)}}));
+    }
+    return {200, plist::encode(V::dict({{"streams", V::list(std::move(result))}})),
+            "application/x-apple-binary-plist"};
+}
+int Tracks::start(const LiveBackend &live) {
+    if (!any() || !live.open)
+        return 455;
+    if (recording)
+        return 200;
+    int status = live.open(mirror());
+    recording = status == 200;
+    return status;
+}
+void Tracks::stop(const LiveBackend &live) {
+    if (recording && live.stop)
+        live.stop();
+    recording = false;
+}
+void Tracks::remove(uint64_t type, const LiveBackend &live) {
+    if (type == 110 && mirror()) {
+        stop(live);
+        mirror_ = Fd{};
+        mirrorListen_ = Fd{};
+        records_.clear();
+        config_.clear();
+    }
+    if (type == 96 && audio()) {
+        audio_ = Fd{};
+        audioControl_ = Fd{};
+        haveRtp_ = false;
+    }
+    if (!any())
+        stop(live);
+}
+void Tracks::flush(const LiveBackend &live) {
+    if (recording && live.flush)
+        live.flush();
+    haveRtp_ = false;
+}
+void Tracks::watch(fd_set &r, Socket &top) const {
+    for (auto fd : {mirrorListen_.s, mirror_.s, audio_.s, audioControl_.s})
+        if (fd != invalid) {
+            FD_SET(fd, &r);
+            top = std::max(top, fd);
+        }
+}
+bool Tracks::videoIn(const char *bytes, size_t n, const LiveBackend &live) {
+    records_.append(bytes, n);
+    size_t p = 0;
+    while (records_.size() - p >= 128) {
+        const char *h = records_.data() + p;
+        size_t len = static_cast<size_t>(le(h, 4));
+        if (len > maxFrame)
+            return false;
+        if (records_.size() - p - 128 < len)
+            break;
+        const auto type = static_cast<uint8_t>(h[4]);
+        const char *payload = h + 128;
+        uint64_t stamp = le(h + 8, 8);
+        int64_t pts = static_cast<int64_t>((stamp >> 32) * 1000000 + ((stamp & 0xffffffff) * 1000000 >> 32));
+        if (type == 1) {
+            std::string annex;
+            if (len > 65536 || !configuration(std::string(payload, len), nalWidth_, annex))
+                return false;
+            config_ = std::move(annex);
+            if (start(live) != 200 ||
+                !live.sample(SampleFormat::AvcConfig, config_.data(), config_.size(), pts, 0, 0))
+                return false;
+        } else if (type == 0) {
+            if (config_.empty() || start(live) != 200)
+                return false;
+            std::string frame;
+            size_t at = 0;
+            while (at < len) {
+                if (len - at < static_cast<size_t>(nalWidth_))
+                    return false;
+                auto size = be(payload + at, nalWidth_);
+                at += nalWidth_;
+                if (!size || size > len - at || frame.size() + 4 + size > maxFrame)
+                    return false;
+                frame += startCode;
+                frame.append(payload + at, size);
+                at += size;
+            }
+            if (!frame.empty() && !live.sample(SampleFormat::Avc, frame.data(), frame.size(), pts, 0, 0))
+                return false;
+        }
+        p += 128 + len;
+    }
+    if (p)
+        records_.erase(0, p);
+    return records_.size() <= maxFrame + 128;
+}
+bool Tracks::audioIn(char *bytes, size_t len, const LiveBackend &live) {
+    if (len < 12 || (static_cast<uint8_t>(bytes[0]) >> 6) != 2)
+        return true;
+    size_t header = 12 + 4 * (static_cast<uint8_t>(bytes[0]) & 15);
+    if (header > len)
+        return true;
+    if (bytes[0] & 0x10) {
+        if (len - header < 4)
+            return true;
+        header += 4 + 4 * be(bytes + header + 2, 2);
+    }
+    if (bytes[0] & 0x20) {
+        size_t pad = static_cast<uint8_t>(bytes[len - 1]);
+        if (!pad || pad > len)
+            return true;
+        len -= pad;
+    }
+    if (header >= len)
+        return true;
+    auto seq = static_cast<uint16_t>(be(bytes + 2, 2));
+    auto timestamp = be(bytes + 4, 4);
+    if (haveRtp_ && static_cast<int16_t>(seq - expectedSeq_) < 0)
+        return true;
+    if (!haveRtp_)
+        extendedRtp_ = 0;
+    else
+        extendedRtp_ += static_cast<uint32_t>(timestamp - lastRtp_);
+    lastRtp_ = timestamp;
+    haveRtp_ = true;
+    expectedSeq_ = static_cast<uint16_t>(seq + 1);
+    if (start(live) != 200)
+        return false;
+    char *data = bytes + header;
+    size_t size = len - header;
+    SampleFormat format = ct_ == 1   ? SampleFormat::Pcm16
+                          : ct_ == 2 ? SampleFormat::Alac
+                          : ct_ == 4 ? SampleFormat::AacLc
+                                     : SampleFormat::AacEld;
+    if (format == SampleFormat::Pcm16) {
+        if (size % (2 * channels_))
+            return true;
+        for (size_t i = 0; i < size; i += 2)
+            std::swap(data[i], data[i + 1]);
+    }
+    return live.sample(format, data, size, static_cast<int64_t>(extendedRtp_ * 1000000 / rate_), rate_,
+                       channels_);
+}
+bool Tracks::poll(const sockaddr_in &peer, const LiveBackend &live) {
+    if (recording && live.active && !live.active())
+        return false;
+    if (mirror()) {
+        sockaddr_in src{};
+        Length len = sizeof(src);
+        Fd incoming(accept(mirrorListen_.s, reinterpret_cast<sockaddr *>(&src), &len));
+        if (selectable(incoming.s) && src.sin_addr.s_addr == peer.sin_addr.s_addr && mirror_.s == invalid &&
+            nonblock(incoming.s))
+            mirror_ = std::move(incoming);
+        if (mirror_.s != invalid) {
+            char buf[32768];
+            for (int i = 0; i < 16; i++) {
+                int n = recv(mirror_.s, buf, sizeof(buf), 0);
+                if (!n || (n < 0 && !again()))
+                    return false;
+                if (n < 0)
+                    break;
+                if (!videoIn(buf, n, live))
+                    return false;
+            }
+        }
+    }
+    for (auto fd : {audio_.s, audioControl_.s})
+        if (fd != invalid) {
+            std::array<char, 8192> buf{};
+            for (int i = 0; i < 32; i++) {
+                sockaddr_in src{};
+                Length len = sizeof(src);
+                auto n = recvfrom(fd, buf.data(), static_cast<int>(buf.size()), 0,
+                                  reinterpret_cast<sockaddr *>(&src), &len);
+                if (n < 0)
+                    break;
+                if (src.sin_addr.s_addr != peer.sin_addr.s_addr || n < 4 ||
+                    static_cast<size_t>(n) == buf.size())
+                    continue;
+                if (fd == audioControl_.s) {
+                    if ((static_cast<uint8_t>(buf[1]) & 127) == 86 && !audioIn(buf.data() + 4, n - 4, live))
+                        return false;
+                } else if (!audioIn(buf.data(), n, live))
+                    return false;
+            }
+        }
+    return true;
+}
+} // namespace castora::airplay
